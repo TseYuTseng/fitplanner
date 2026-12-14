@@ -119,7 +119,7 @@
     s.plans.forEach((p) => { if (!Array.isArray(p.order)) p.order = [...DEFAULT_ORDER]; p.meals ||= {}; });
     s.week ||= [...SEED_WEEK];
     s.dayPlan ||= {};
-    s.notes ||= {}; // "date|meal" 或 "date|day" → { text, photos: [dataURL] }
+    s.notes ||= {}; // "date|meal" 或 "date|day" → { text, photos: [照片編號，圖片在 IndexedDB] }
     s.water ||= {}; // date → ml
     s.waterGoal ??= 2000;
     s.weights ||= []; // [{ date, kg }]，一天一筆
@@ -147,16 +147,106 @@
   migrate(state);
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; } };
 
-  /* photos: shrink to 960px JPEG before storing (prototype keeps them in localStorage) */
+  /* ---------- photos ----------
+     縮到長邊 960px 的 JPEG，圖片本身存在 IndexedDB，state 裡只記照片編號（ph-…）。
+     舊版把照片轉成文字（data URL）存在 localStorage，啟動時自動搬過來。
+     重新繪製一次會去掉 EXIF（拍攝地點等）；備份檔匯入的照片也會重新繪製，不是圖片的一律丟掉。 */
   const MAX_PHOTOS = 4, PHOTO_EDGE = 960;
-  const shrinkPhoto = async (file) => {
-    const bmp = await createImageBitmap(file);
+  const DATA_IMG = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+  const NOTE_KEY = /^\d{4}-\d{2}-\d{2}\|[A-Za-z0-9_-]{1,40}$/;
+  const shrinkPhoto = async (src) => { // File 或 Blob → JPEG Blob
+    const bmp = await createImageBitmap(src);
     const k = Math.min(1, PHOTO_EDGE / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close?.();
-    return c.toDataURL('image/jpeg', 0.78);
+    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.78));
+  };
+  const photoDB = (() => {
+    let opening;
+    const open = () => (opening ||= new Promise((res, rej) => {
+      const r = indexedDB.open('fitplanner-photos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('photos');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      setTimeout(() => rej(new Error('timeout')), 4000);
+    }));
+    const tx = async (mode, fn) => {
+      const db = await open();
+      return new Promise((res, rej) => {
+        const t = db.transaction('photos', mode), out = fn(t.objectStore('photos'));
+        t.oncomplete = () => res(out);
+        t.onerror = t.onabort = () => rej(t.error);
+      });
+    };
+    return {
+      put: (id, blob) => tx('readwrite', (st) => { st.put(blob, id); }),
+      del: (ids) => tx('readwrite', (st) => { ids.forEach((id) => st.delete(id)); }),
+      all: () => tx('readonly', (st) => {
+        const out = new Map();
+        st.openCursor().onsuccess = (e) => { const c = e.target.result; if (c) { out.set(c.key, c.value); c.continue(); } };
+        return out;
+      }),
+    };
+  })();
+  let idbOK = false;
+  const photoURLs = new Map(); // 照片編號 → blob: 網址（App 自己產生的）
+  // 畫面上用的網址：IndexedDB 的照片，或（瀏覽器不支援 IndexedDB 時）驗證過的 data URL；其他一律不顯示
+  const photoSrc = (p) => photoURLs.get(p) || (typeof p === 'string' && DATA_IMG.test(p) ? p : '');
+  const blobToData = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+  const dataToBlob = (s) => {
+    const [head, b64] = s.split(','), bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Blob([u], { type: head.slice(5, head.indexOf(';')) });
+  };
+  const askPersist = () => { navigator.storage?.persist?.().catch(() => {}); };
+  // 新照片：存進 IndexedDB 回傳編號；不支援 IndexedDB 就退回 data URL
+  const keepPhoto = async (blob) => {
+    if (!idbOK) return blobToData(blob);
+    const id = `ph-${uid()}${uid()}`;
+    await photoDB.put(id, blob);
+    photoURLs.set(id, URL.createObjectURL(blob));
+    askPersist();
+    return id;
+  };
+  // 只留格式正確的備註：鍵是「日期|餐次」，內容只有 text 與 photos
+  const cleanNotes = (s) => {
+    const src = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? s.notes : {};
+    s.notes = Object.fromEntries(Object.entries(src)
+      .filter(([k, n]) => NOTE_KEY.test(k) && n && typeof n === 'object')
+      .map(([k, n]) => [k, { text: typeof n.text === 'string' ? n.text.slice(0, 500) : '', photos: Array.isArray(n.photos) ? n.photos.slice(0, MAX_PHOTOS) : [] }]));
+  };
+  // 把資料裡的照片都換成 IndexedDB 的編號：data URL 驗證後重新繪製再存，不合格或找不到的丟掉
+  const storePhotos = async (s) => {
+    cleanNotes(s);
+    let dropped = 0;
+    for (const n of Object.values(s.notes)) {
+      const out = [];
+      for (const p of n.photos) {
+        if (photoURLs.has(p)) { out.push(p); continue; }
+        if (typeof p !== 'string' || !DATA_IMG.test(p)) { dropped++; continue; }
+        if (!idbOK) { out.push(p); continue; }
+        try { out.push(await keepPhoto(await shrinkPhoto(dataToBlob(p)))); } catch { dropped++; }
+      }
+      n.photos = out;
+    }
+    return dropped;
+  };
+  // 啟動時：載入照片、搬舊照片、清掉沒有任何備註用到的照片（取消編輯留下的）
+  const loadPhotos = async () => {
+    try {
+      const all = await photoDB.all();
+      all.forEach((b, id) => photoURLs.set(id, URL.createObjectURL(b)));
+      idbOK = true;
+    } catch { idbOK = false; return; }
+    const needs = Object.values(state.notes || {}).some((n) => n?.photos?.some((p) => !photoURLs.has(p)));
+    if (needs) { await storePhotos(state); save(); }
+    const used = new Set(Object.values(state.notes).flatMap((n) => n.photos || []));
+    const stale = [...photoURLs.keys()].filter((id) => !used.has(id));
+    stale.forEach((id) => { URL.revokeObjectURL(photoURLs.get(id)); photoURLs.delete(id); });
+    if (stale.length) await photoDB.del(stale).catch(() => {});
+    if (photoURLs.size) askPersist();
   };
   const noteOf = (key) => state.notes[key];
 
@@ -326,8 +416,19 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
-  const exportJson = () => {
-    download(`FitPlanner備份-${today()}.json`, JSON.stringify({ app: 'FitPlanner', format: 1, exported: new Date().toISOString(), data: state }, null, 1), 'application/json');
+  const exportJson = async () => {
+    // 備份檔是單一 JSON：照片從 IndexedDB 取出，轉回文字放進去，換手機也能還原
+    const data = JSON.parse(JSON.stringify(state));
+    const blobs = idbOK ? await photoDB.all().catch(() => new Map()) : new Map();
+    for (const n of Object.values(data.notes)) {
+      const out = [];
+      for (const p of n.photos || []) {
+        if (blobs.has(p)) out.push(await blobToData(blobs.get(p)));
+        else if (DATA_IMG.test(p)) out.push(p);
+      }
+      n.photos = out;
+    }
+    download(`FitPlanner備份-${today()}.json`, JSON.stringify({ app: 'FitPlanner', format: 1, exported: new Date().toISOString(), data }, null, 1), 'application/json');
     snack('已匯出備份檔，請存到雲端硬碟或電腦', false);
   };
   const csvCell = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -357,10 +458,13 @@
     const ok = await ask('從備份還原', `備份裡有 ${data.logs.length} 筆紀錄、${data.plans.length} 個日程。還原後會取代目前的資料，建議先匯出目前的備份。`, '還原');
     if (!ok) return;
     const before = state;
-    state = migrate(data);
+    let next, dropped;
+    try { next = migrate(data); dropped = await storePhotos(next); } catch { return snack('備份檔的內容格式不對，沒有還原，原本的資料沒有變', false); }
+    state = next;
     state.onboarded = true;
     if (!save()) { state = before; return snack('瀏覽器空間不夠，還原失敗，原本的資料沒有變', false); }
-    ui.diaryDate = today(); render(); snack('已從備份還原', false);
+    ui.diaryDate = today(); render();
+    snack(dropped ? `已從備份還原，${dropped} 張照片格式不對，沒有匯入` : '已從備份還原', false);
   };
 
   /* ---------- barcode scanning ----------
@@ -546,20 +650,20 @@
   /* 餐次照片放在清單上方，一排鋪滿寬度：張數越多每張越小，超過 MAX_PICS 張顯示 +N */
   const MAX_PICS = 6;
   const mealPhotos = (key, label) => {
-    const pics = noteOf(key)?.photos || [];
+    const pics = (noteOf(key)?.photos || []).map(photoSrc).filter(Boolean);
     if (!pics.length) return '';
     const shown = pics.slice(0, MAX_PICS), more = pics.length - shown.length;
-    return `<button class="mpics" type="button" data-note-open="${key}" data-count="${Math.min(shown.length, 4)}" style="--n: ${shown.length}" aria-label="${label}的 ${pics.length} 張照片，點一下編輯">
-      ${shown.map((src, i) => `<span class="mpics__cell"><img src="${src}" alt="" loading="lazy">${more && i === shown.length - 1 ? `<span class="mpics__more">+${more}</span>` : ''}</span>`).join('')}
+    return `<button class="mpics" type="button" data-note-open="${esc(key)}" data-count="${Math.min(shown.length, 4)}" style="--n: ${shown.length}" aria-label="${label}的 ${pics.length} 張照片，點一下編輯">
+      ${shown.map((src, i) => `<span class="mpics__cell"><img src="${esc(src)}" alt="" loading="lazy">${more && i === shown.length - 1 ? `<span class="mpics__more">+${more}</span>` : ''}</span>`).join('')}
     </button>`;
   };
   const memo = (key, label, placeholder, withPics = true) => {
     const n = noteOf(key);
     if (!n && !placeholder) return '';
     if (!withPics && n && !n.text) return ''; // 照片已經在上方，只有照片就不再重複
-    const pics = withPics ? n?.photos || [] : [];
-    return `<button class="memo ${n ? '' : 'memo--empty'}" type="button" data-note-open="${key}" aria-label="${label}的${n ? '照片與備註，點一下編輯' : '備註，點一下新增'}">
-      ${pics.length ? `<span class="memo__pics">${pics.slice(0, 3).map((src) => `<img src="${src}" alt="" width="56" height="56">`).join('')}${pics.length > 3 ? `<span class="memo__more">+${pics.length - 3}</span>` : ''}</span>` : ''}
+    const pics = withPics ? (n?.photos || []).map(photoSrc).filter(Boolean) : [];
+    return `<button class="memo ${n ? '' : 'memo--empty'}" type="button" data-note-open="${esc(key)}" aria-label="${label}的${n ? '照片與備註，點一下編輯' : '備註，點一下新增'}">
+      ${pics.length ? `<span class="memo__pics">${pics.slice(0, 3).map((src) => `<img src="${esc(src)}" alt="" width="56" height="56">`).join('')}${pics.length > 3 ? `<span class="memo__more">+${pics.length - 3}</span>` : ''}</span>` : ''}
       <span class="memo__text">${n?.text ? esc(n.text) : (n ? `${pics.length} 張照片` : placeholder)}</span>
     </button>`;
   };
@@ -1349,7 +1453,7 @@
   const noteSheet = (key) => {
     const [date, part] = key.split('|');
     const n = noteOf(key);
-    ui.draft = { key, photos: [...(n?.photos || [])] };
+    ui.draft = { key, photos: (n?.photos || []).filter(photoSrc) };
     const what = part === 'day' ? '這天' : slotName(part);
     openSheet(`<form data-note="${key}">
       <h2 id="sheet-title">${what}的照片與備註</h2><p class="sheet__sub">${longDate(date)}</p>
@@ -1361,7 +1465,7 @@
     sheet.querySelector('textarea').focus();
   };
   const photoStrip = () => ui.draft.photos.map((src, i) => `<figure class="photo">
-      <img src="${src}" alt="第 ${i + 1} 張照片" width="88" height="88">
+      <img src="${esc(photoSrc(src))}" alt="第 ${i + 1} 張照片" width="88" height="88">
       <button class="photo__del" type="button" data-photo-del="${i}" aria-label="移除第 ${i + 1} 張照片">${icon('close', 16)}</button>
     </figure>`).join('') + (ui.draft.photos.length < MAX_PHOTOS ? `<label class="photo-add">
       <input class="visually-hidden" type="file" accept="image/*" multiple data-photo-input>
@@ -1890,7 +1994,7 @@
       const files = Array.from(e.target.files || []).slice(0, MAX_PHOTOS - ui.draft.photos.length);
       help.textContent = files.length ? '處理照片中…' : '';
       try {
-        for (const f of files) ui.draft.photos.push(await shrinkPhoto(f));
+        for (const f of files) ui.draft.photos.push(await keepPhoto(await shrinkPhoto(f)));
         help.textContent = (e.target.files.length > files.length) ? `每一則最多 ${MAX_PHOTOS} 張，多的沒有加入。` : '';
       } catch { help.textContent = '有照片讀不出來，請換一張試試。'; }
       refreshPhotos();
@@ -2209,6 +2313,11 @@
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('.icard[data-entry], .irow[data-entry]')) e.preventDefault(); });
 
   if (!state.onboarded && !location.hash.startsWith('#welcome')) history.replaceState(null, '', '#welcome');
-  render(false);
-  lastRoute = location.hash;
+  // 先載入 IndexedDB 的照片（通常不到 0.1 秒），再畫第一個畫面
+  loadPhotos().catch(() => {}).finally(() => { render(false); lastRoute = location.hash; });
+
+  // 離線快取（PWA）：只在 HTTPS 或 localhost 啟用
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
 })();

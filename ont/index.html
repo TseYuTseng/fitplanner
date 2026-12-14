@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>FitPlanner 首頁</title>
 <meta name="description" content="仿 OpenNutriTracker 介面規格的食物代換份數紀錄設計稿。">
 <link rel="manifest" href="manifest.webmanifest">
@@ -18,11 +19,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="ont.css">
-<script>
-  document.documentElement.classList.add('js');
-  try { const t = localStorage.getItem('fitplanner-ont-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-    const h = { green: 150, teal: 195, blue: 255, orange: 55, rose: 10 }[localStorage.getItem('fitplanner-ont-accent')]; if (h) document.documentElement.style.setProperty('--hue', h); } catch {}
-</script>
+<script src="boot.js"></script>
 </head>
 <body>
 <svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
@@ -113,10 +110,5 @@
 
 <noscript><p class="noscript">這份設計稿需要啟用 JavaScript 才能操作。</p></noscript>
 <script src="ont.js"></script>
-<script>
-  if ('serviceWorker' in navigator && isSecureContext) {
-    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-  }
-</script>
 </body>
 </html>
