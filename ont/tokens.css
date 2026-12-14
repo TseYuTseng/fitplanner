@@ -1,0 +1,71 @@
+/* Material 3 style tonal roles, green seed, mirrored from the OpenNutriTracker reference. Light and dark. */
+:root {
+  color-scheme: light;
+  --hue: 150; /* 強調色色相，個人頁可以換 */
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 32px; --space-2xl: 48px; --space-3xl: 64px; --space-4xl: 96px;
+  --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-md: 0.9375rem; --text-lg: 1.1875rem; --text-xl: 1.4375rem; --text-2xl: 2.0625rem; --text-3xl: 2.875rem;
+  --text-display-s: 1.4375rem; --text-display: 2.0625rem; --text-section: 1.1875rem; --text-title: 0.9375rem; --text-lead: 0.9375rem;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1); --ease-in: cubic-bezier(0.3, 0, 1, 1); --ease-in-out: cubic-bezier(0.2, 0, 0, 1);
+  --dur-micro: 100ms; --dur-short: 200ms; --dur-long: 500ms;
+  --container: 30rem; --gutter: 16px; --gap-columns: 16px; --section-gap-s: 24px; --section-gap: 32px; --section-gap-l: 48px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+
+  --color-paper: oklch(98.6% 0.007 var(--hue));          /* surface */
+  --color-paper-2: oklch(95.6% 0.013 var(--hue));        /* surface container */
+  --color-paper-3: oklch(92.6% 0.018 var(--hue));        /* surface container high */
+  --color-ink: oklch(22% 0.018 var(--hue));              /* on surface */
+  --color-ink-2: oklch(37% 0.02 var(--hue));             /* on surface variant */
+  --color-muted: oklch(48% 0.02 var(--hue));             /* outline */
+  --color-rule: oklch(86% 0.018 var(--hue));             /* outline variant */
+  --color-accent: oklch(50% 0.13 var(--hue));            /* primary */
+  --color-accent-deep: oklch(43% 0.11 var(--hue));
+  --color-accent-ink: oklch(99% 0.01 var(--hue));        /* on primary */
+  --color-accent-soft: oklch(90% 0.07 var(--hue));       /* primary container */
+  --color-accent-soft-ink: oklch(24% 0.06 var(--hue));   /* on primary container */
+  --color-accent-track: oklch(88% 0.05 var(--hue));      /* ring track */
+  --color-tertiary-soft: oklch(90% 0.045 215);    /* tertiary container */
+  --color-tertiary-soft-ink: oklch(27% 0.05 215);
+  --color-inverse: oklch(30% 0.015 var(--hue));          /* inverse surface (snackbar) */
+  --color-inverse-ink: oklch(95% 0.01 var(--hue));
+  --color-inverse-accent: oklch(82% 0.12 var(--hue));
+  --color-scrim: oklch(20% 0.02 var(--hue) / 0.4);
+  --color-focus: oklch(45% 0.14 var(--hue));
+  --color-error: oklch(50% 0.18 27); --color-success: oklch(50% 0.13 var(--hue));
+  --cat-grain: oklch(92% 0.06 95); --cat-protein: oklch(91% 0.045 25); --cat-veg: oklch(91% 0.06 150);
+  --cat-fruit: oklch(91% 0.055 60); --cat-dairy: oklch(91% 0.04 220); --cat-fat: oklch(90% 0.04 290);
+  --cat-ink: oklch(25% 0.02 var(--hue));
+
+  --font-display: "Poppins", "Noto Sans TC", ui-sans-serif, sans-serif;
+  --font-body: "Poppins", "Noto Sans TC", ui-sans-serif, sans-serif;
+  --radius-card: 16px; --radius-input: 8px; --radius-pill: 999px; --radius-sheet: 28px; --radius-fab: 16px; --rule-hair: 1px;
+  --shadow-card: 0 1px 2px oklch(20% 0.02 150 / 0.16), 0 1px 3px 1px oklch(20% 0.02 150 / 0.08);
+  --shadow-lift: 0 2px 3px oklch(20% 0.02 150 / 0.18), 0 6px 10px 4px oklch(20% 0.02 150 / 0.10);
+  --tracking-display: 0; --display-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-paper: oklch(17.5% 0.012 var(--hue)); --color-paper-2: oklch(22% 0.016 var(--hue)); --color-paper-3: oklch(26% 0.02 var(--hue));
+    --color-ink: oklch(92% 0.012 var(--hue)); --color-ink-2: oklch(82% 0.015 var(--hue)); --color-muted: oklch(68% 0.02 var(--hue)); --color-rule: oklch(36% 0.02 var(--hue));
+    --color-accent: oklch(80% 0.17 var(--hue)); --color-accent-deep: oklch(72% 0.15 var(--hue)); --color-accent-ink: oklch(22% 0.06 var(--hue));
+    --color-accent-soft: oklch(36% 0.08 var(--hue)); --color-accent-soft-ink: oklch(92% 0.06 var(--hue)); --color-accent-track: oklch(32% 0.06 var(--hue));
+    --color-tertiary-soft: oklch(34% 0.05 215); --color-tertiary-soft-ink: oklch(91% 0.04 215);
+    --color-inverse: oklch(91% 0.01 var(--hue)); --color-inverse-ink: oklch(24% 0.015 var(--hue)); --color-inverse-accent: oklch(45% 0.12 var(--hue));
+    --color-scrim: oklch(5% 0.01 var(--hue) / 0.6); --color-focus: oklch(82% 0.15 var(--hue));
+    --cat-grain: oklch(34% 0.05 95); --cat-protein: oklch(33% 0.045 25); --cat-veg: oklch(33% 0.05 150);
+    --cat-fruit: oklch(34% 0.05 60); --cat-dairy: oklch(33% 0.04 220); --cat-fat: oklch(32% 0.04 290); --cat-ink: oklch(93% 0.012 var(--hue));
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(17.5% 0.012 var(--hue)); --color-paper-2: oklch(22% 0.016 var(--hue)); --color-paper-3: oklch(26% 0.02 var(--hue));
+  --color-ink: oklch(92% 0.012 var(--hue)); --color-ink-2: oklch(82% 0.015 var(--hue)); --color-muted: oklch(68% 0.02 var(--hue)); --color-rule: oklch(36% 0.02 var(--hue));
+  --color-accent: oklch(80% 0.17 var(--hue)); --color-accent-deep: oklch(72% 0.15 var(--hue)); --color-accent-ink: oklch(22% 0.06 var(--hue));
+  --color-accent-soft: oklch(36% 0.08 var(--hue)); --color-accent-soft-ink: oklch(92% 0.06 var(--hue)); --color-accent-track: oklch(32% 0.06 var(--hue));
+  --color-tertiary-soft: oklch(34% 0.05 215); --color-tertiary-soft-ink: oklch(91% 0.04 215);
+  --color-inverse: oklch(91% 0.01 var(--hue)); --color-inverse-ink: oklch(24% 0.015 var(--hue)); --color-inverse-accent: oklch(45% 0.12 var(--hue));
+  --color-scrim: oklch(5% 0.01 var(--hue) / 0.6); --color-focus: oklch(82% 0.15 var(--hue));
+  --cat-grain: oklch(34% 0.05 95); --cat-protein: oklch(33% 0.045 25); --cat-veg: oklch(33% 0.05 150);
+  --cat-fruit: oklch(34% 0.05 60); --cat-dairy: oklch(33% 0.04 220); --cat-fat: oklch(32% 0.04 290); --cat-ink: oklch(93% 0.012 var(--hue));
+}
