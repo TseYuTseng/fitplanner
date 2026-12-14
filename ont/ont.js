@@ -854,7 +854,7 @@
       <ul class="mlist">${state.metrics.map((m) => `<li>
         <label class="mlist__on"><input type="checkbox" name="on" value="${m.id}" ${m.on ? 'checked' : ''}><span><b>${esc(m.name)}</b><small>${[m.unit && m.kind !== 'time' ? m.unit : (m.kind === 'time' ? '時長' : ''), metricGoalText(m), m.source].filter(Boolean).map(esc).join('，') || '沒有目標'}</small></span></label>
         <label class="mlist__home"><input type="checkbox" name="home" value="${m.id}" ${m.home ? 'checked' : ''} ${m.on ? '' : 'disabled'}><span>首頁</span></label>
-        <button class="icon-btn" type="button" data-metric-edit="${m.id}" aria-label="編輯${esc(m.name)}">${icon('settings', 20)}</button>
+        <button class="icon-btn" type="button" data-metric-edit="${m.id}" aria-label="編輯${esc(m.name)}">${icon('edit', 20)}</button>
       </li>`).join('')}</ul>
       <button class="btn btn--tonal btn--wide" type="button" data-metric-edit="">${icon('add')}新增自訂指標</button>
     </form>`);
@@ -1001,7 +1001,7 @@
         <span class="tile__lead">${icon('recipe', 22)}</span>
         <span class="tile__txt"><span class="tile__title">${esc(rc.name)}</span><span class="tile__sub">${exText(recipeEx(rc))}</span></span>
         <span class="tile__trail">${icon('add-circle')}</span></button>
-        <span class="split__acts"><button class="icon-btn" type="button" data-edit-recipe="${rc.id}" aria-label="編輯${esc(rc.name)}">${icon('settings', 22)}</button>
+        <span class="split__acts"><button class="icon-btn" type="button" data-edit-recipe="${rc.id}" aria-label="編輯${esc(rc.name)}">${icon('edit', 22)}</button>
         <button class="icon-btn" type="button" data-recipe-del="${rc.id}" aria-label="刪除${esc(rc.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
         <li><button class="tile" type="button" data-new-recipe><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增組合餐</span><span class="tile__sub">例如自備便當：白飯、雞胸、青菜、油</span></span><span></span></button></li></ul>
       <h2 class="list-head">我的商品</h2>
@@ -1009,7 +1009,7 @@
         <span class="tile__lead">${esc(p.name.slice(0, 1))}</span>
         <span class="tile__txt"><span class="tile__title">${esc(p.name)}</span><span class="tile__sub">${productSub(p)}</span></span>
         <span class="tile__trail">${icon('add-circle')}</span></button>
-        <span class="split__acts"><button class="icon-btn" type="button" data-edit-product="${p.id}" aria-label="編輯${esc(p.name)}">${icon('settings', 22)}</button>
+        <span class="split__acts"><button class="icon-btn" type="button" data-edit-product="${p.id}" aria-label="編輯${esc(p.name)}">${icon('edit', 22)}</button>
         <button class="icon-btn" type="button" data-product-del="${p.id}" aria-label="刪除${esc(p.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
         <li><button class="tile" type="button" data-new-product><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增商品</span><span class="tile__sub">照包裝的營養標示填，自動換算份數</span></span><span></span></button></li></ul>
       <h2 class="list-head">代換標準（示範，待營養師確認）</h2>
