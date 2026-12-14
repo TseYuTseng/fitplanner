@@ -1,7 +1,7 @@
 // FitPlanner Service Worker：快取介面檔案，斷網也能打開。
 // 資料本來就存在 localStorage，不經過這裡。
 // 改了 HTML、CSS、JS 之後，把 VERSION 加一，舊快取會在下次開啟時清掉。
-const VERSION = 'fp-v2';
+const VERSION = 'fp-v3';
 const FONTS = 'fp-fonts';
 const SHELL = [
   './',
@@ -19,7 +19,8 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload'：略過瀏覽器自己的 HTTP 快取（GitHub Pages 會快取 10 分鐘），確保存進來的是最新版
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -52,7 +53,8 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
     try {
-      const res = await fetch(req);
+      // no-cache：每次都向伺服器確認有沒有新版（沒變只回 304，很快），一推上去就生效
+      const res = await fetch(req, { cache: 'no-cache' });
       if (res.ok) cache.put(req, res.clone());
       return res;
     } catch {
