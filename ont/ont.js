@@ -21,29 +21,80 @@
   const DEFAULT_ORDER = ['breakfast', 'lunch', 'dinner', 'snack'];
   const MAX_SLOTS = 8;
   const guessIcon = (name) => (/早/.test(name) ? 'breakfast' : /午|中/.test(name) ? 'lunch' : /晚|宵|夜/.test(name) ? 'dinner' : 'snack');
-  // 示範代換標準：每 1 份對應的重量，需依營養師版本確認
+  /* 代換標準：馬偕紀念醫院《食物份量代換手冊》2023 年版。per 是 1 份的重量。
+     水果是可食重（去皮去籽），蔬菜是可食生重；pc 是生活單位，由手冊寫的「幾顆、幾張、幾湯匙」換算。
+     id 不能改：紀錄和組合餐用 id 對回食材。手冊沒有的舊項目標 hidden，舊資料照常可用，但清單和搜尋不再出現。 */
+  const pcOf = (name, g) => ({ pc: { name, g } });
+  const foodsOf = (cat, lv, note) => (rows) => rows.map(([id, name, per, extra]) => ({ id, name, unit: 'g', per, cat, ...(lv ? { lv } : {}), ...(note ? { note } : {}), ...extra }));
   const FOODS = [
-    { id: 'rice', name: '白飯', unit: 'g', per: 40, cat: 'grain', pc: { name: '碗', g: 160 } },
-    { id: 'sweetpotato', name: '地瓜', unit: 'g', per: 55, cat: 'grain' },
-    { id: 'oats', name: '燕麥片', unit: 'g', per: 20, cat: 'grain' },
-    { id: 'chicken', name: '雞胸肉（生）', unit: 'g', per: 30, cat: 'protein', lv: 'low' },
-    { id: 'egg', name: '雞蛋', unit: 'g', per: 55, cat: 'protein', lv: 'mid', pc: { name: '顆', g: 55 } },
-    { id: 'tofu', name: '傳統豆腐', unit: 'g', per: 80, cat: 'protein', lv: 'mid', pc: { name: '塊', g: 80 } },
-    { id: 'salmon', name: '鮭魚', unit: 'g', per: 35, cat: 'protein', lv: 'mid' },
-    { id: 'greens', name: '葉菜類（生）', unit: 'g', per: 100, cat: 'veg' },
-    { id: 'banana', name: '香蕉', unit: 'g', per: 70, cat: 'fruit', pc: { name: '根', g: 140 } },
-    { id: 'apple', name: '蘋果', unit: 'g', per: 130, cat: 'fruit' },
-    { id: 'milk', name: '鮮奶（全脂）', unit: 'ml', per: 240, cat: 'dairy', lv: 'full', pc: { name: '杯', g: 240 } },
-    { id: 'lowmilk', name: '低脂鮮奶', unit: 'ml', per: 240, cat: 'dairy', lv: 'low', pc: { name: '杯', g: 240 } },
-    { id: 'oil', name: '橄欖油', unit: 'g', per: 5, cat: 'fat' },
-    { id: 'almond', name: '杏仁果', unit: 'g', per: 7, cat: 'fat' },
+    ...foodsOf('grain')([
+      ['rice', '飯', 50, { ...pcOf('碗', 200) }], ['dumpwrap', '餃子皮', 30, pcOf('張', 10)], ['wontonwrap', '餛飩皮', 30, pcOf('張', 3)],
+      ['eggcrepe', '蛋餅皮', 35, pcOf('張', 70)], ['mantou', '饅頭', 30], ['soda', '蘇打餅乾', 20], ['toast', '吐司', 30], ['bun', '漢堡麵包', 25],
+      ['taro', '芋頭（丁）', 66], ['pumpkin', '南瓜', 85], ['potato', '馬鈴薯', 90], ['sweetpotato', '地瓜', 55], ['cornkernel', '玉米粒', 55],
+      ['yam', '山藥', 83], ['barley', '洋薏仁', 20], ['redbean', '紅豆', 20], ['lotusseed', '蓮子', 25], ['glassnoodle', '冬粉', 15],
+      ['yangchun', '陽春麵', 20], ['pasta', '義大利麵', 20], ['guanmiao', '關廟麵', 20], ['oilnoodle', '油麵', 45], ['udon', '烏龍麵', 50],
+      ['misua', '白麵線', 25], ['ricenoodle', '米粉', 20], ['tapioca', '粉圓', 15], ['lotuspowder', '蓮藕粉', 15], ['kwayteow', '粄條', 75],
+      ['lotusroot', '蓮藕', 89], ['waterchestnut', '菱角', 60, pcOf('粒', 7.5)], ['hefen', '河粉皮', 50, pcOf('張', 100)], ['chestnut', '栗子（乾）', 20],
+      ['corn', '玉米', 85, pcOf('根', 128)], ['coix', '薏仁', 20], ['flour', '中筋麵粉', 20], ['niangao', '寧波年糕', 30],
+      ['oats', '燕麥片', 20, { hidden: true }],
+    ]),
+    ...foodsOf('protein', 'low')([
+      ['whitebait', '吻仔魚', 30], ['fish', '一般魚類', 35], ['shrimp', '蝦仁', 50], ['clam', '文蛤', 160], ['squid', '花枝', 60],
+      ['porkloin', '豬大里肌', 35], ['chicken', '去皮雞胸肉', 30], ['chickenleg', '去皮雞腿肉', 40], ['tofustrip', '白干絲', 40],
+      ['douchang', '豆腸', 35], ['soymilk', '豆漿（無糖）', 190], ['tofuskin', '白豆包', 30, pcOf('片', 60)], ['kaofu', '烤麩', 35],
+      ['gluten', '麵腸', 35], ['glutenball', '麵丸', 40],
+    ]),
+    ...foodsOf('protein', 'mid')([
+      ['porkham', '豬後腿肉（片）', 35], ['mince', '豬後腿絞肉', 35], ['egg', '雞蛋', 55, pcOf('顆', 55)], ['tofu', '傳統豆腐', 80, pcOf('塊', 80)],
+      ['dougan', '五香豆干', 35], ['softtofu', '嫩豆腐', 140, pcOf('盒', 280)], ['beefslice', '火鍋牛肉片', 35], ['rousong', '豬肉鬆', 20],
+      ['sujie', '素雞', 40], ['salmon', '鮭魚', 35, { hidden: true }],
+    ]),
+    ...foodsOf('protein', 'high')([['rousu', '豬肉酥', 20], ['saury', '秋刀魚', 35], ['lanhua', '蘭花干', 30], ['baiye', '百頁豆腐', 70]]),
+    ...foodsOf('veg', '', '可食生重')([
+      ['greens', '葉菜類'], ['kelp', '海帶結'], ['woodear', '木耳'], ['bokchoy', '青江菜'], ['radish', '蘿蔔'], ['bellpepper', '甜椒'],
+      ['cucumber', '小黃瓜'], ['cabbage', '高麗菜'], ['greenbean', '四季豆'], ['carrot', '紅蘿蔔'], ['rapeseed', '油菜'], ['babycorn', '玉米筍'],
+      ['eggplant', '茄子'], ['tomato', '牛番茄'], ['celery', '西洋芹'], ['napa', '小白菜'], ['kingoyster', '杏鮑菇'], ['shiitake', '生鮮香菇'],
+      ['alettuce', 'A 仔菜'], ['gynura', '紅鳳菜'], ['chive', '韭菜'], ['chcelery', '芹菜'], ['enoki', '金針菇'], ['spleaf', '地瓜葉'],
+      ['wamaranth', '白莧菜'], ['gourd', '扁蒲'], ['loofah', '絲瓜'], ['sprout', '綠豆芽'], ['onion', '洋蔥'], ['waterspinach', '空心菜'],
+      ['greenpepper', '青椒'], ['okra', '黃秋葵'], ['bittermelon', '苦瓜'], ['bigtomato', '大番茄'], ['wildrice', '筊白筍'],
+      ['bamboo', '烏殼綠竹筍'], ['alfalfa', '苜蓿芽'], ['mushroom', '洋菇'], ['asparagus', '蘆筍'], ['gbamboo', '綠竹筍'],
+      ['broccoli', '青花菜'], ['crowndaisy', '茼蒿'], ['yzucchini', '黃櫛瓜'], ['zucchini', '綠櫛瓜'], ['ramaranth', '紅莧菜'], ['spinach', '菠菜'],
+    ].map(([id, name]) => [id, name, 100])),
+    ...foodsOf('fruit', '', '可食重')([
+      ['apple', '蘋果', 130, pcOf('小顆', 130)], ['waxapple', '蓮霧', 165], ['mango', '芒果', 150], ['minimelon', '小玉西瓜', 170],
+      ['pineapple', '鳳梨', 110], ['orange', '柳丁', 120], ['lychee', '荔枝', 100], ['bajiao', '芭蕉', 45], ['guava', '芭樂', 160],
+      ['banana', '香蕉', 70, pcOf('大根', 140)], ['dragonfruit', '火龍果', 120], ['cherrytomato', '小番茄', 220, pcOf('個', 10)],
+      ['blueberry', '藍莓', 75], ['ponkan', '椪柑', 150, pcOf('個', 150)], ['pear', '西洋梨', 105, pcOf('個', 105)], ['plum', '加州李', 120, pcOf('小個', 120)],
+      ['persimmon', '紅柿', 100, pcOf('個', 133)], ['grape', '葡萄（紅地球）', 85], ['nashi', '水梨', 145, pcOf('個', 193)], ['cherry', '櫻桃', 80, pcOf('個', 9)],
+      ['durian', '榴槤', 45], ['watermelon', '紅西瓜', 180, pcOf('片', 180)], ['sugarapple', '釋迦', 60, pcOf('個', 120)], ['jujube', '棗子', 130, pcOf('個', 65)],
+      ['wendan', '文旦', 180], ['pomelo', '白柚', 155], ['longan', '龍眼', 90, pcOf('個', 7)], ['grapefruit', '西施柚', 150],
+      ['papaya', '木瓜', 150, pcOf('個', 450)], ['passion', '百香果', 140, pcOf('個', 70)], ['peach', '玫瑰桃', 145, pcOf('個', 145)],
+      ['kiwi', '奇異果', 105, pcOf('個', 70)], ['strawberry', '草莓', 160, pcOf('小個', 10)], ['honeydew', '哈密瓜', 150], ['cantaloupe', '美濃瓜', 165, pcOf('個', 248)],
+    ]),
+    ...foodsOf('dairy', 'full')([
+      ['milk', '全脂牛奶', 240, { unit: 'ml', ...pcOf('杯', 240) }], ['milkpowder', '全脂奶粉', 30, pcOf('湯匙', 7.5)],
+      ['cheeseslice', '起司片', 45, pcOf('片', 22.5)], ['cheese', '起司絲', 35],
+    ]),
+    ...foodsOf('dairy', 'low')([
+      ['lowmilk', '低脂牛奶', 240, { unit: 'ml', ...pcOf('杯', 240) }], ['lowpowder', '低脂奶粉', 25, pcOf('湯匙', 8.3)],
+      ['yogurt', '無糖優格', 210, { unit: 'ml' }], ['drinkyogurt', '無糖優酪乳', 240, { unit: 'ml', ...pcOf('杯', 240) }],
+    ]),
+    ...foodsOf('fat')([
+      ['oil', '一般油類', 5, pcOf('茶匙', 5)], ['mayo', '沙拉醬', 10, pcOf('茶匙', 5)], ['peanutbutter', '花生醬', 9, pcOf('茶匙', 9)],
+      ['shacha', '沙茶醬', 7, pcOf('湯匙', 14)], ['lard', '豬油', 7, pcOf('茶匙', 7)], ['butter', '奶油', 6], ['avocado', '酪梨', 40, pcOf('湯匙', 20)],
+      ['bacon', '培根', 15, pcOf('片', 15)], ['peanutpowder', '花生粉', 13, pcOf('湯匙', 13)], ['peanut', '花生仁', 13, pcOf('粒', 1.1)],
+      ['almond', '杏仁果', 7, pcOf('粒', 1.2)], ['cashew', '腰果', 10, pcOf('粒', 2.2)], ['walnut', '核桃仁', 7, pcOf('粒', 3.5)],
+      ['pistachio', '開心果', 10, pcOf('粒', 0.7)], ['whiteseed', '白瓜子', 10], ['melonseed', '原味瓜子（去殼）', 13], ['sunflower', '葵瓜子', 10],
+    ]),
   ];
-  /* 每份熱量：國健署食物代換表（2019.5）。豆魚蛋肉、乳品依脂肪等級不同，沒指定時用中脂、全脂。
+  const FOOD_LIST = FOODS.filter((f) => !f.hidden); // 清單、搜尋、組合餐挑選用
+  const FOOD_SOURCE = '馬偕紀念醫院《食物份量代換手冊》2023 年版';
+  /* 每份熱量：同上馬偕手冊的速查目錄（與國健署代換表相同）。豆魚蛋肉、乳品依脂肪等級不同，沒指定時用中脂、全脂。
      熱量只是估算，主畫面仍以份數為主；開關在「個人 → 顯示估算熱量」。 */
   const KCAL = { grain: 70, protein: 75, veg: 25, fruit: 60, dairy: 150, fat: 45 };
   const FAT_LV = {
-    protein: [{ id: 'low', name: '低脂', kcal: 55, hint: '雞胸、魚、蝦、毛豆' }, { id: 'mid', name: '中脂', kcal: 75, hint: '雞蛋、豆腐、鮭魚、豬里肌' }, { id: 'high', name: '高脂', kcal: 120, hint: '五花肉、香腸、牛腩' }],
-    dairy: [{ id: 'full', name: '全脂', kcal: 150, hint: '鮮奶、全脂優格' }, { id: 'low', name: '低脂', kcal: 120, hint: '低脂奶、低脂優格' }],
+    protein: [{ id: 'low', name: '低脂', kcal: 55, hint: '雞胸、魚、蝦、無糖豆漿' }, { id: 'mid', name: '中脂', kcal: 75, hint: '雞蛋、豆腐、豆干、豬後腿肉' }, { id: 'high', name: '高脂', kcal: 120, hint: '秋刀魚、肉酥、百頁豆腐' }],
+    dairy: [{ id: 'full', name: '全脂', kcal: 150, hint: '全脂奶、起司片' }, { id: 'low', name: '低脂', kcal: 120, hint: '低脂奶、無糖優格' }, { id: 'skim', name: '脫脂', kcal: 80, hint: '脫脂奶' }],
   };
   const DEFAULT_LV = { protein: 'mid', dairy: 'full' };
   const lvOf = (cat, lv) => FAT_LV[cat]?.find((x) => x.id === (lv || DEFAULT_LV[cat]));
@@ -1012,12 +1063,21 @@
         <span class="split__acts"><button class="icon-btn" type="button" data-edit-product="${p.id}" aria-label="編輯${esc(p.name)}">${icon('edit', 22)}</button>
         <button class="icon-btn" type="button" data-product-del="${p.id}" aria-label="刪除${esc(p.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
         <li><button class="tile" type="button" data-new-product><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增商品</span><span class="tile__sub">照包裝的營養標示填，自動換算份數</span></span><span></span></button></li></ul>
-      <h2 class="list-head">代換標準（示範，待營養師確認）</h2>
-      <ul class="list">${FOODS.map((f) => `<li><button class="tile" type="button" data-pick="food:${f.id}">
-        <span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>
-        <span class="tile__txt"><span class="tile__title">${f.name}</span><span class="tile__sub">1 份 ${f.per} ${f.unit}${f.lv ? `，${lvOf(f.cat, f.lv).name}` : ''}</span></span>
-        <span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
+      <h2 class="list-head">代換標準</h2>
+      <p class="list-note">依${FOOD_SOURCE}。點類別展開，點食材可以直接記錄。</p>
+      ${CATS.map((c) => { const fs = FOOD_LIST.filter((f) => f.cat === c.id); return `<details class="fgroup">
+        <summary class="tile"><span class="tile__lead tile__lead--sq" data-cat="${c.id}">${c.short.slice(0, 2)}</span>
+          <span class="tile__txt"><span class="tile__title">${c.name}</span><span class="tile__sub">${fs.length} 項，1 份 ${FAT_LV[c.id] ? `${Math.min(...FAT_LV[c.id].map((x) => x.kcal))}～${Math.max(...FAT_LV[c.id].map((x) => x.kcal))}` : KCAL[c.id]} kcal</span></span>
+          <span class="tile__trail fgroup__chev">${icon('down')}</span></summary>
+        <ul class="list">${fs.map(foodTile).join('')}</ul></details>`; }).join('')}`;
   };
+  // 生活單位：比 1 份大的寫「1 碗約 4 份」，比 1 份小的寫「約 3 張」（餃子皮、堅果、小番茄）
+  const pcText = (f) => (!f.pc ? '' : f.pc.g >= f.per ? `，1 ${f.pc.name}約 ${fmt(f.pc.g / f.per)} 份` : `，約 ${Math.round(f.per / f.pc.g)} ${f.pc.name}`);
+  const foodSub = (f) => `1 份 ${f.note ? `${f.note} ` : ''}${f.per} ${f.unit}${pcText(f)}${f.lv ? `，${lvOf(f.cat, f.lv).name}` : ''}`;
+  const foodTile = (f) => `<li><button class="tile" type="button" data-pick="food:${f.id}">
+        <span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>
+        <span class="tile__txt"><span class="tile__title">${f.name}</span><span class="tile__sub">${foodSub(f)}</span></span>
+        <span class="tile__trail">${icon('add-circle')}</span></button></li>`;
   const productSub = (p) => `1 ${esc(p.unit)}：${exText(p.ex)}${p.estimated ? '，估算' : ''}${p.barcode ? `，條碼 ${p.barcode}` : ''}`;
   const setTile = (ic, title, sub, trail, attr) => `<li><button class="tile" type="button" ${attr}><span class="tile__lead">${icon(ic, 22)}</span>
       <span class="tile__txt"><span class="tile__title">${title}</span>${sub ? `<span class="tile__sub">${sub}</span>` : ''}</span><span class="tile__trail">${trail}</span></button></li>`;
@@ -1154,7 +1214,7 @@
     const match = (name, cat) => !q || name.includes(q) || (cat && CAT[cat].name.includes(q));
     const from = (label) => (q ? `${label}，` : '');
     const src = {
-      foods: () => FOODS.filter((f) => match(f.name, f.cat)).map((f) => ({ key: `food:${f.id}`, lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${from('代換食材')}1 份 ${f.per} ${f.unit}${f.pc ? `，1 ${f.pc.name}約 ${fmt(f.pc.g / f.per)} 份` : ''}，${CAT[f.cat].short}` })),
+      foods: () => FOOD_LIST.filter((f) => match(f.name, f.cat)).map((f) => ({ key: `food:${f.id}`, lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${from('代換食材')}${foodSub(f)}，${CAT[f.cat].short}` })),
       recipes: () => state.recipes.filter((rc) => match(rc.name)).map((rc) => ({ key: `recipe:${rc.id}`, lead: `<span class="tile__lead">${icon('recipe', 22)}</span>`, title: esc(rc.name), sub: `${from('組合餐')}1 人份：${exText(recipeEx(rc))}` })),
       products: () => state.products.filter((p) => match(p.name) || (p.barcode && p.barcode.includes(q))).map((p) => ({ key: `product:${p.id}`, lead: `<span class="tile__lead">${esc(p.name.slice(0, 1))}</span>`, title: esc(p.name), sub: `${from('我的商品')}${productSub(p)}` })),
       recent: () => recentItems().filter(({ src: s }) => match(s.name)).map(({ r, src: s }) => ({ key: `${r.kind}:${r.id}:${r.amount}`, lead: r.kind === 'food' ? `<span class="tile__lead tile__lead--sq" data-cat="${s.cat}">${CAT[s.cat].short.slice(0, 2)}</span>` : r.kind === 'recipe' ? `<span class="tile__lead">${icon('recipe', 22)}</span>` : `<span class="tile__lead">${esc(s.name.slice(0, 1))}</span>`, title: esc(s.name), sub: `上次 ${r.amount} ${esc(s.unit || '人份')}` })),
@@ -1246,7 +1306,7 @@
     if (kind === 'food') {
       const f = FOODS.find((x) => x.id === id);
       openSheet(`<form data-qty="food:${f.id}">
-        <h2 id="sheet-title">${f.name}</h2><p class="sheet__sub">${CAT[f.cat].name}${f.lv ? `（${lvOf(f.cat, f.lv).name}）` : ''}，1 份 ${f.per} ${f.unit}，約 ${catKcal(f.cat, f.lv)} kcal</p>
+        <h2 id="sheet-title">${f.name}</h2><p class="sheet__sub">${CAT[f.cat].name}${f.lv ? `（${lvOf(f.cat, f.lv).name}）` : ''}，1 份 ${f.note ? `${f.note} ` : ''}${f.per} ${f.unit}，約 ${catKcal(f.cat, f.lv)} kcal</p>
         ${mealSelect(meal, date)}
         <div class="field-row">
           <label class="field"><span>數量</span><input name="amount" type="number" inputmode="decimal" min="0" step="any" value="${amount ?? (f.pc ? 1 : f.per)}" required></label>
@@ -1596,7 +1656,7 @@
       }).join('')}</ul>` : '<p class="list-note list-note--flush">還沒有食材，從下面加入。</p>'}
       <div class="slot-add">
         <label class="field"><span>加入食材</span><select name="newitem">
-          <optgroup label="代換食材">${FOODS.map((f) => `<option value="food:${f.id}">${f.name}（${f.unit}）</option>`).join('')}</optgroup>
+          ${CATS.map((c) => `<optgroup label="${c.name}">${FOOD_LIST.filter((f) => f.cat === c.id).map((f) => `<option value="food:${f.id}">${f.name}（${f.unit}）</option>`).join('')}</optgroup>`).join('')}
           ${state.products.length ? `<optgroup label="我的商品">${state.products.map((p) => `<option value="product:${p.id}">${esc(p.name)}（${esc(p.unit)}）</option>`).join('')}</optgroup>` : ''}
         </select></label>
         <button class="btn btn--tonal" type="button" data-ingr-add>${icon('add')}加入</button>
