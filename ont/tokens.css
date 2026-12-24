@@ -47,6 +47,7 @@
   --tracking-display: 0; --display-weight: 500;
   /* 尺寸：手機瀏海與底部橫條由 env() 帶入；輸入框不可小於 16px，否則 iPhone 點下去會放大整個畫面 */
   --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --kb: 0px; --vvh: 100dvh; /* 鍵盤高度、看得到的高度，由 ont.js 更新 */
   --nav-h: calc(68px + max(16px, var(--safe-bottom)));
   --text-input: 1rem; --size-touch: 40px; --size-chip: 32px; --size-ring: 180px; --size-mini: 32px;
 }

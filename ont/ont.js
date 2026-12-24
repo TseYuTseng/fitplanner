@@ -1874,6 +1874,30 @@
   sheet.addEventListener('close', () => { sheetReturn?.isConnected && sheetReturn.focus(); });
   sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
 
+  /* iPhone 的鍵盤會直接蓋在畫面上，不會把頁面縮短，貼在底部的卡片就被擋住。
+     用 visualViewport 算出鍵盤高度（--kb）和剩下看得到的高度（--vvh），卡片往上移、最高不超過看得到的範圍。 */
+  const vv = window.visualViewport;
+  if (vv) {
+    const probe = document.createElement('i'); // 量「畫面底部」在哪裡，不受卡片進場動畫影響
+    probe.className = 'kb-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    document.body.append(probe);
+    let last = 0;
+    const fitKeyboard = () => {
+      if (vv.scale > 1.05) return; // 使用者自己放大畫面時不動
+      const gap = probe.getBoundingClientRect().bottom - (vv.offsetTop + vv.height);
+      const kb = gap > 80 ? Math.round(gap) : 0; // 80 以下是瀏覽器工具列，不是鍵盤
+      const root = document.documentElement;
+      root.style.setProperty('--kb', `${kb}px`);
+      root.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      root.classList.toggle('is-kb', kb > 0);
+      if (kb && Math.abs(kb - last) > 40 && sheet.open && sheet.contains(document.activeElement) && sheet.scrollHeight > sheet.clientHeight + 1) document.activeElement.scrollIntoView({ block: 'center' });
+      last = kb;
+    };
+    vv.addEventListener('resize', fitKeyboard);
+    vv.addEventListener('scroll', fitKeyboard);
+  }
+
   $('#scanner').addEventListener('close', stopScan);
   const alertDlg = $('#alert');
   const ask = (title, body, okLabel, extra = '', cancelLabel = '取消') => new Promise((resolve) => {

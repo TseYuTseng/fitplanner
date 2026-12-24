@@ -350,6 +350,13 @@ svg use { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: r
 
 /* bottom sheet */
 .sheet { position: fixed; inset: auto 0 0 0; width: 100%; max-width: var(--container); max-height: 90dvh; margin: 0 auto; padding: 0; border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--color-paper-2); color: var(--color-ink); overflow-y: auto; }
+.kb-probe { position: fixed; bottom: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
+/* keyboard open: sit on top of it and never grow past what is visible */
+.is-kb .sheet { --safe-bottom: 0px; bottom: var(--kb); max-height: calc(var(--vvh) - var(--space-xs)); }
+.is-kb .sheet__handle { margin-top: var(--space-xs); }
+.is-kb .sheet__body { padding-bottom: var(--space-md); }
+.is-kb form[data-qty] > .btn--wide, .is-kb form[data-quick] > .btn--wide { position: sticky; bottom: var(--space-xs); z-index: 1; }
+.is-kb .alert { bottom: var(--kb); max-height: calc(var(--vvh) - var(--space-md)); overflow-y: auto; }
 .sheet::backdrop { background: var(--color-scrim); }
 .sheet[open] { animation: sheet-in var(--dur-long) var(--ease-out); }
 @keyframes sheet-in { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -361,6 +368,9 @@ svg use { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: r
 .sheet__actions { display: flex; justify-content: flex-end; gap: var(--space-xs); margin-top: var(--space-lg); }
 /* long editors keep 儲存 in reach while scrolling */
 form[data-plan] .sheet__actions, form[data-product] .sheet__actions, form[data-recipe] .sheet__actions, form[data-routine] .sheet__actions, form[data-session] .sheet__actions { position: sticky; bottom: 0; z-index: 1; margin-inline: calc(-1 * var(--space-lg)); margin-bottom: calc(-1 * (var(--space-lg) + var(--safe-bottom))); padding: var(--space-sm) var(--space-lg) max(var(--space-md), var(--safe-bottom)); background: var(--color-paper-2); border-top: var(--rule-hair) solid var(--color-rule); }
+.is-kb .sheet__actions { margin-top: var(--space-sm); }
+.is-kb :is(form[data-plan], form[data-product], form[data-recipe], form[data-routine], form[data-session]) .sheet__actions { margin-bottom: calc(-1 * var(--space-md)); padding-block: var(--space-xs); }
+.is-kb form[data-set] .sheet__actions { position: sticky; bottom: 0; z-index: 1; margin-bottom: calc(-1 * var(--space-md)); padding-block: var(--space-xs); background: var(--color-paper-2); }
 /* remaining servings, always visible while adding food */
 .remain { width: calc(100% - 2 * var(--space-md)); margin: 0 var(--space-md) var(--space-xs); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-input); background: var(--color-paper-2); table-layout: fixed; border-collapse: separate; border-spacing: var(--space-3xs) 0; text-align: center; font-variant-numeric: tabular-nums; }
 #sheet .remain { width: 100%; margin: var(--space-xs) 0 0; background: var(--color-paper-3); }
