@@ -1190,6 +1190,13 @@
       <p class="form-help" aria-live="polite" data-help></p>
       <div class="sheet__actions sheet__actions--split"><button class="btn btn--text" type="button" data-set-del="${i}|${j}">刪除這組</button><button class="btn" type="submit">${icon('check')}${x.done ? '儲存' : '儲存並打勾'}</button></div></form>`, true);
   };
+  // 改了重量就自動勾「其他組也用」。各組原本重量不同（例如金字塔組）或自己動過勾選，就不代勞
+  const linkRest = (form) => {
+    const [i, j] = form.dataset.set.split('|').map(Number), it = state.training.items[i], x = it.sets[j], box = form.rest;
+    if (!box || box.dataset.touched || x.kg == null || !it.sets.every((y, k) => k === j || y.done || y.kg === x.kg)) return;
+    const kg = parseFloat(form.kg.value);
+    box.checked = Number.isFinite(kg) && kg !== x.kg;
+  };
   // 打勾後，這個動作做完就自動打開下一個還沒做的
   const openNextMove = (i) => {
     const T = state.training;
@@ -1393,6 +1400,7 @@
   const routineEditor = (id) => {
     const r = id && routineById(id);
     ui.rt = r ? { id, name: r.name, items: r.items.map((i) => ({ ...i, name: moveName(i.m), kg0: i.kg ?? null })) } : { id: null, name: '', items: [{ name: '', sets: 3, reps: '10', kg: null }] };
+    ui.rt0 = routineDraft();
     openSheet(routineEditorHtml(), !!r);
   };
   const routineEditorHtml = () => {
@@ -1413,6 +1421,8 @@
     ui.rt.name = form.name.value.trim();
     ui.rt.items.forEach((it, i) => { const kg = parseFloat(form[`kg.${i}`].value); Object.assign(it, { name: form[`move.${i}`].value.trim(), sets: form[`sets.${i}`].value, reps: form[`reps.${i}`].value.trim(), kg: Number.isFinite(kg) ? kg : null }); });
   };
+  // 比對用：編輯中的內容有沒有和打開時不一樣
+  const routineDraft = () => JSON.stringify([ui.rt.name, ui.rt.items.map((i) => [i.name, String(i.sets), i.reps, i.kg ?? null])]);
   const redrawRoutine = (focus) => { const y = sheet.scrollTop; $('#sheet-body').innerHTML = routineEditorHtml(); sheet.scrollTop = y; sheet.querySelector(focus)?.focus(); };
   // 8-10、8~10、8 到 10 都整理成 8～10
   const normReps = (s) => { const m = String(s).match(/^(\d{1,3})(?:\s*(?:[-–—~～]|到|至|\s)\s*(\d{1,3}))?\s*下?$/); if (!m || !+m[1] || (m[2] && +m[2] < +m[1])) return null; return m[2] && m[2] !== m[1] ? `${+m[1]}～${+m[2]}` : String(+m[1]); };
@@ -1486,7 +1496,7 @@
       else if (d.rtDel) { const i = Number(d.rtDel), [gone] = a.splice(i, 1); redrawRoutine(`[data-rt-del="${Math.min(i, a.length - 1)}"]`); sheet.querySelector('[data-help]').textContent = `已刪除${gone.name || '動作'}，按儲存才會生效。`; }
       else { a.push({ name: '', sets: 3, reps: '10', kg: null }); redrawRoutine(`[name="move.${a.length - 1}"]`); }
     }
-    if (d.trainStart) await startTraining(d.trainStart);
+    if (d.trainStart) { closeSheet(); await startTraining(d.trainStart); }
     if (d.sessionOpen) sessionSheet(d.sessionOpen);
     if (d.sessionEdit) sessionEditor(d.sessionEdit);
     if (d.sessionDel) await deleteSession(d.sessionDel);
@@ -1506,6 +1516,7 @@
       const [name, by] = d.numStep.split('|'), inp = t.closest('form')[name];
       inp.value = tidyKg(Math.min(999, Math.max(name === 'reps' ? 1 : 0, (parseFloat(inp.value) || 0) + Number(by))));
       inp.removeAttribute('aria-invalid');
+      if (inp.form.dataset.set) linkRest(inp.form);
     }
     if (!T) return;
     const redraw = (focus) => { save(); render(); $(focus)?.focus({ preventScroll: true }); };
@@ -1873,7 +1884,17 @@
   };
   const closeSheet = () => { if (sheet.open) sheet.close(); };
   sheet.addEventListener('close', () => { sheetReturn?.isConnected && sheetReturn.focus(); });
-  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
+  // 點卡片外面或按 Esc：課表改到一半先問，免得白改
+  const leaveSheet = async () => {
+    const form = sheet.querySelector('form[data-routine]');
+    if (form) {
+      syncRoutine(form);
+      if (routineDraft() !== ui.rt0 && !await ask('放棄這次修改？', '課表改過的內容還沒儲存。', '放棄修改', '', '繼續編輯')) return;
+    }
+    closeSheet();
+  };
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) leaveSheet(); });
+  sheet.addEventListener('cancel', (e) => { if (e.target === sheet && sheet.querySelector('form[data-routine]')) { e.preventDefault(); leaveSheet(); } });
 
   /* iPhone 的鍵盤會直接蓋在畫面上，不會把頁面縮短，貼在底部的卡片就被擋住。
      用 visualViewport 算出鍵盤高度（--kb）和剩下看得到的高度（--vvh），卡片往上移、最高不超過看得到的範圍。 */
@@ -1911,7 +1932,16 @@
   });
 
   /* meal picker (FAB) */
+  // 「＋」最上面：練到一半就繼續，今天還沒練就開始輪到的那張
+  const fastTrain = () => {
+    const T = state.training, row = (tag, name, sub) => `<${tag}>${icon('workout', 22)}<span class="fasttrain__txt"><span>${name}</span><small>${sub}</small></span>${icon('right', 20)}`;
+    if (T) { const n = trainCount(T); return `${row('a class="fastlog__btn fasttrain" href="#train"', `繼續訓練：${esc(T.name)}`, `做完 ${n.done} / ${n.all} 組`)}</a>`; }
+    const nx = nextRoutine();
+    if (!nx || state.sessions.some((s) => s.date === today() && s.rid)) return '';
+    return `${row(`button class="fastlog__btn fasttrain" type="button" data-train-start="${nx.id}"`, `開始訓練：${esc(nx.name)}`, `${nx.items.length} 個動作，${routineSets(nx)} 組${routineLast(nx)}`)}</button>`;
+  };
   const mealSheet = () => openSheet(`<h2 id="sheet-title">新增紀錄</h2><p class="sheet__sub">今天，${longDate(today()).split('，')[1]}，${esc(planFor(today()).name)}</p>
+    ${fastTrain()}
     <div class="fastlog" role="group" aria-label="喝水、體重、運動">
       ${[250, 500].map((ml) => `<button class="fastlog__btn" type="button" data-water-add="${today()}|${ml}">${icon('water', 22)}<span>喝水</span><small>+${ml} ml</small></button>`).join('')}
       <button class="fastlog__btn" type="button" data-weight-open="${today()}">${icon('scale', 22)}<span>體重</span><small>${weightOn(today()) ? `${weightOn(today()).kg} kg` : '今天未記'}</small></button>
@@ -2630,6 +2660,7 @@
       $('#add-results').innerHTML = addResults();
     }
     if (e.target.closest('form[data-qty]')) updateCalc();
+    if (e.target.closest('form[data-set]')) { if (e.target.name === 'rest') e.target.dataset.touched = '1'; else if (e.target.name === 'kg') linkRest(e.target.form); }
     if (e.target.closest('form[data-plan]')) updatePlanSums();
     if (e.target.closest('form[data-weight]')) updateBmi();
     if (e.target.closest('form[data-workout], form[data-finish]')) syncWorkout(e.target.closest('form'));
