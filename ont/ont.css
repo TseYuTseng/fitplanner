@@ -377,6 +377,18 @@ form[data-plan] .sheet__actions, form[data-product] .sheet__actions, form[data-r
 .remain th[data-cat="fruit"] { --t: var(--cat-fruit); }
 .remain th[data-cat="dairy"] { --t: var(--cat-dairy); }
 .remain th[data-cat="fat"] { --t: var(--cat-fat); }
+/* what this meal already has, with a way out */
+.added { display: flex; align-items: center; gap: var(--space-sm); margin: 0 var(--space-md) var(--space-xs); }
+.added p { flex: 1; min-width: 0; }
+.added b { display: block; font: 500 var(--text-sm)/1.4 var(--font-body); }
+.added small { display: block; font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.added .btn { flex: none; }
+/* repeat the last same meal */
+.irow--again { grid-template-columns: 28px minmax(0, 1fr) auto; width: calc(100% - 2 * var(--space-md)); min-height: 56px; margin: 0 var(--space-md); }
+.again__txt { min-width: 0; text-align: left; }
+.again__txt b { display: block; font: 500 var(--text-md)/1.3 var(--font-body); color: var(--color-ink); }
+.again__txt small { display: block; font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.again__s { font-size: var(--text-sm); white-space: nowrap; }
 /* category filter over the food list */
 .catbar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-2xs); margin: var(--space-sm) var(--space-md) 0; }
 .catbar .chip { justify-content: center; min-height: 40px; padding: 0; }

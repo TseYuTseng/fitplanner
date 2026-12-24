@@ -87,6 +87,19 @@
       ['pistachio', '開心果', 10, pcOf('粒', 0.7)], ['whiteseed', '白瓜子', 10], ['melonseed', '原味瓜子（去殼）', 13], ['sunflower', '葵瓜子', 10],
     ]),
   ];
+  /* 搜尋用的別名：大家常打的名字 → 手冊上的項目。手冊沒有的食物（例如燕麥、水餃）不硬對，請使用者照標示新增 */
+  const ALIAS = {
+    rice: '白飯 白米飯 米飯 糙米飯 五穀飯 十穀飯', sweetpotato: '番薯 蕃薯 甘藷', potato: '洋芋', toast: '土司 麵包', bun: '漢堡包', wontonwrap: '雲吞皮',
+    glassnoodle: '粉絲', tapioca: '珍珠', yangchun: '麵 麵條', guanmiao: '麵 麵條', oilnoodle: '麵 麵條', udon: '麵 麵條', pasta: '麵 義麵', misua: '麵線',
+    fish: '魚 魚肉 白肉魚 鮭魚 鯛魚 鱸魚 鮪魚 鱈魚 虱目魚 吳郭魚', shrimp: '蝦子 鮮蝦 白蝦', clam: '蛤蜊 蛤蠣', squid: '墨魚',
+    porkloin: '豬肉 豬里肌 里肌肉', porkham: '豬肉 豬肉片', mince: '豬肉 絞肉 豬絞肉', chicken: '雞肉 雞胸 雞胸肉', chickenleg: '雞肉 雞腿 雞腿肉', beefslice: '牛肉 牛肉片',
+    soymilk: '豆漿 無糖豆漿', tofuskin: '豆皮 豆包', egg: '蛋 全蛋 水煮蛋 白煮蛋', tofu: '豆腐 板豆腐', softtofu: '盒裝豆腐', dougan: '豆干 豆乾',
+    greens: '青菜 蔬菜 燙青菜 葉菜', broccoli: '花椰菜 綠花椰菜 西蘭花', carrot: '胡蘿蔔', radish: '白蘿蔔', shiitake: '香菇', gourd: '蒲瓜 瓠瓜', sprout: '豆芽菜', bellpepper: '彩椒', zucchini: '節瓜', yzucchini: '節瓜', spleaf: '番薯葉',
+    guava: '番石榴', orange: '柳橙', ponkan: '橘子', cherrytomato: '聖女番茄', watermelon: '西瓜',
+    milk: '牛奶 鮮奶 鮮乳 全脂鮮奶 全脂鮮乳', lowmilk: '牛奶 鮮奶 鮮乳 低脂鮮奶 低脂鮮乳', cheeseslice: '起士 乳酪 芝士', cheese: '起士 乳酪 芝士', yogurt: '優格', drinkyogurt: '優酪乳',
+    oil: '油 食用油 橄欖油 沙拉油 葵花油 苦茶油 麻油 香油', mayo: '美乃滋', almond: '杏仁', cashew: '堅果', walnut: '堅果 核桃',
+  };
+  FOODS.forEach((f) => { f.aka = (ALIAS[f.id] || '').split(' ').filter(Boolean); });
   const FOOD_LIST = FOODS.filter((f) => !f.hidden); // 清單、搜尋、組合餐挑選用
   const FOOD_SOURCE = '馬偕紀念醫院《食物份量代換手冊》2023 年版';
   /* 每份熱量：同上馬偕手冊的速查目錄（與國健署代換表相同）。豆魚蛋肉、乳品依脂肪等級不同，沒指定時用中脂、全脂。
@@ -727,6 +740,7 @@
         ${rows.map((gr) => itemRow(gr, m)).join('')}
         <li><button class="irow irow--add" type="button" data-add-meal="${m.id}" data-add-date="${date}">${icon('add', 20)}<span>新增到${m.name}</span></button></li>
       </ul>`}
+      ${rows.length ? '' : againRow(date, m.id)}
       ${memo(`${date}|${m.id}`, m.name, undefined, false)}
     </section>`;
   }).join('');
@@ -1745,21 +1759,32 @@
     document.title = `FitPlanner 新增${where}`;
     const tabs = [['recent', '最近'], ['foods', '代換食材'], ['recipes', '組合餐'], ['products', '我的商品']];
     ui.addTab ||= recentItems().length ? 'recent' : 'foods'; // 記過東西就先開「最近」
-    return `${remainLine(date, meal)}<div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
+    const got = groupLogs(state.logs.filter((l) => l.date === date && l.meal === meal));
+    const done = got.length ? `<div class="added"><p><b>已記 ${got.length} 樣</b><small>${esc(got.map((g) => itemName(g.logs[0])).join('、'))}</small></p><a class="btn btn--tonal btn--sm" href="#${date === today() ? 'home' : 'diary'}">完成</a></div>` : '';
+    return `${remainLine(date, meal)}${done}<div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
         ${canScan ? `<button class="icon-btn" type="button" data-scan="search" aria-label="用相機掃條碼">${icon('barcode')}</button>` : ''}</div>
       <div class="tabbar" role="tablist" aria-label="食品來源">${tabs.map(([id, label]) => `<button type="button" role="tab" id="tab-${id}" aria-controls="add-results" aria-selected="${ui.addTab === id}" tabindex="${ui.addTab === id ? 0 : -1}" data-tab="${id}">${label}</button>`).join('')}</div>
       <div id="add-results" role="tabpanel" aria-labelledby="tab-${ui.addTab}">${addResults()}</div>`;
+  };
+  // 這筆紀錄當時填的單位和數字。舊紀錄沒存 u、n，就從「2 顆」這種文字看出來
+  const usedUnit = (l) => {
+    const r = l.ref, f = r?.kind === 'food' && sourceOf('food', r.id);
+    if (!f) return { u: 'raw', n: Number(r?.amount) || 1 };
+    if (r.u === 'serv' || (r.u === 'pc' && f.pc)) return { u: r.u, n: Number(r.n) || 1 };
+    const old = f.pc && !r.u && String(l.q || '').endsWith(` ${f.pc.name}`) ? parseFloat(l.q) : 0;
+    return old > 0 ? { u: 'pc', n: old } : { u: 'raw', n: Number(r.amount) || f.per };
   };
   const recentItems = () => {
     const seen = new Set(), out = [];
     for (let i = state.logs.length - 1; i >= 0 && out.length < 10; i--) {
       const r = state.logs[i].ref;
       if (!r) continue;
-      const k = `${r.kind}:${r.id}:${r.amount}`;
-      if (seen.has(k)) continue;
       const src = sourceOf(r.kind, r.id);
       if (!src) continue;
-      seen.add(k); out.push({ r, src });
+      const nm = (r.kind === 'food' && state.logs[i].nm) || src.name;
+      const k = `${r.kind}:${r.id}:${r.amount}:${nm}`;
+      if (seen.has(k)) continue;
+      seen.add(k); out.push({ r, src, nm, u: usedUnit(state.logs[i]) });
     }
     return out;
   };
@@ -1772,16 +1797,18 @@
       if (!hit.length) return `<div class="state">${icon('barcode', 40)}<h2>食品庫裡還沒有這個條碼</h2><p>照包裝背面的營養標示填一次，之後掃這個條碼就會直接出現。</p><button class="btn btn--tonal" type="button" data-new-product="${q}">${icon('add')}用營養標示新增</button></div>`;
       return `<h2 class="results-head">條碼 ${q}</h2><ul class="list">${hit.map((p) => `<li><button class="tile" type="button" data-pick="product:${p.id}"><span class="tile__lead">${esc(p.name.slice(0, 1))}</span><span class="tile__txt"><span class="tile__title">${esc(p.name)}</span><span class="tile__sub">${productSub(p)}</span></span><span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
     }
-    const match = (name, cat) => !q || name.includes(q) || (cat && CAT[cat].name.includes(q));
+    // 越小越前面：名稱或別名完全相同 → 名稱開頭 → 名稱包含 → 別名包含 → 類別名稱（至少兩個字，免得打「蛋」列出整個豆魚蛋肉類）
+    const rank = (name, aka = [], cat) => (!q ? 0 : name === q || aka.includes(q) ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : aka.some((a) => a.includes(q)) ? 3 : cat && q.length > 1 && CAT[cat].name.includes(q) ? 4 : 9);
+    const match = (...a) => rank(...a) < 9;
     const from = (label) => (q ? `${label}，` : '');
     const src = {
-      foods: () => FOOD_LIST.filter((f) => match(f.name, f.cat) && (q || !ui.addCat || f.cat === ui.addCat)).map((f) => ({ key: `food:${f.id}`, lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${from('代換食材')}${foodSub(f)}，${CAT[f.cat].short}` })),
-      recipes: () => state.recipes.filter((rc) => match(rc.name)).map((rc) => ({ key: `recipe:${rc.id}`, lead: `<span class="tile__lead">${icon('recipe', 22)}</span>`, title: esc(rc.name), sub: `${from('組合餐')}1 人份：${exText(recipeEx(rc))}` })),
-      products: () => state.products.filter((p) => match(p.name) || (p.barcode && p.barcode.includes(q))).map((p) => ({ key: `product:${p.id}`, lead: `<span class="tile__lead">${esc(p.name.slice(0, 1))}</span>`, title: esc(p.name), sub: `${from('我的商品')}${productSub(p)}` })),
-      recent: () => recentItems().filter(({ src: s }) => match(s.name)).map(({ r, src: s }) => ({ key: `${r.kind}:${r.id}:${r.amount}`, lead: r.kind === 'food' ? `<span class="tile__lead tile__lead--sq" data-cat="${s.cat}">${CAT[s.cat].short.slice(0, 2)}</span>` : r.kind === 'recipe' ? `<span class="tile__lead">${icon('recipe', 22)}</span>` : `<span class="tile__lead">${esc(s.name.slice(0, 1))}</span>`, title: esc(s.name), sub: `上次 ${r.amount} ${esc(s.unit || '人份')}` })),
+      foods: () => FOOD_LIST.filter((f) => match(f.name, f.aka, f.cat) && (q || !ui.addCat || f.cat === ui.addCat)).map((f) => ({ r: rank(f.name, f.aka, f.cat), key: `food:${f.id}`, nm: q && f.name !== q && f.aka.includes(q) ? q : '', lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${q && !f.name.includes(q) && f.aka.some((a) => a.includes(q)) ? `「${esc(f.aka.find((a) => a.includes(q)))}」算這項，` : from('代換食材')}${foodSub(f)}，${CAT[f.cat].short}` })),
+      recipes: () => state.recipes.filter((rc) => match(rc.name)).map((rc) => ({ r: rank(rc.name), key: `recipe:${rc.id}`, lead: `<span class="tile__lead">${icon('recipe', 22)}</span>`, title: esc(rc.name), sub: `${from('組合餐')}1 人份：${exText(recipeEx(rc))}` })),
+      products: () => state.products.filter((p) => match(p.name) || (p.barcode && p.barcode.includes(q))).map((p) => ({ r: rank(p.name), key: `product:${p.id}`, lead: `<span class="tile__lead">${esc(p.name.slice(0, 1))}</span>`, title: esc(p.name), sub: `${from('我的商品')}${productSub(p)}` })),
+      recent: () => recentItems().map(({ r, src: s, nm, u }) => ({ key: `${r.kind}:${r.id}:${u.n}:${u.u}`, nm: nm !== s.name ? nm : '', lead: r.kind === 'food' ? `<span class="tile__lead tile__lead--sq" data-cat="${s.cat}">${CAT[s.cat].short.slice(0, 2)}</span>` : r.kind === 'recipe' ? `<span class="tile__lead">${icon('recipe', 22)}</span>` : `<span class="tile__lead">${esc(s.name.slice(0, 1))}</span>`, title: esc(nm), sub: `上次 ${r.kind !== 'food' ? `${u.n} ${esc(s.unit || '人份')}` : u.u === 'pc' ? `${u.n} ${s.pc.name}` : u.u === 'serv' ? `${u.n} 份` : `${u.n} ${s.unit}`}` })),
     };
     // 有關鍵字就搜全部來源（不管停在哪個分頁），免得自己存過的商品搜不到又重建一次
-    const items = q ? [...src.foods(), ...src.recipes(), ...src.products()] : src[ui.addTab]();
+    const items = q ? [...src.foods(), ...src.recipes(), ...src.products()].sort((a, b) => a.r - b.r) : src[ui.addTab]();
     if (!items.length && ui.addTab === 'recipes' && !q) return `<div class="state">${icon('recipe', 40)}<h2>還沒有組合餐</h2><p>把常吃的便當、早餐組合存起來，之後一次記完。</p><button class="btn btn--tonal" type="button" data-new-recipe>${icon('add')}新增組合餐</button></div>`;
     if (!items.length) {
       if (ui.addTab === 'recent' && !q) return `<div class="state">${icon('diary', 40)}<h2>還沒有最近新增</h2><p>從代換食材或我的商品記過的東西，會出現在這裡。</p></div>`;
@@ -1791,7 +1818,7 @@
     const foods = !q && ui.addTab === 'foods';
     const chips = foods ? `<div class="catbar" role="group" aria-label="篩選類別">${[['', '全部'], ...CATS.map((c) => [c.id, c.short.slice(0, 2)])].map(([id, label]) => `<button class="chip" type="button" data-cat-filter="${id}" aria-pressed="${(ui.addCat || '') === id}">${label}</button>`).join('')}</div>` : '';
     return `${chips}<h2 class="results-head">${q ? `搜尋結果（全部來源，${items.length} 項）` : ui.addTab === 'recent' ? '最近新增' : foods && ui.addCat ? `${CAT[ui.addCat].name}，${items.length} 項` : '全部'}</h2>
-      <ul class="list">${items.map((it) => `<li><button class="tile" type="button" data-pick="${it.key}">${it.lead}<span class="tile__txt"><span class="tile__title">${it.title}</span><span class="tile__sub">${it.sub}</span></span><span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
+      <ul class="list">${items.map((it) => `<li><button class="tile" type="button" data-pick="${esc(it.key)}" ${it.nm ? `data-pick-name="${esc(it.nm)}"` : ''}>${it.lead}<span class="tile__txt"><span class="tile__title">${it.title}</span><span class="tile__sub">${it.sub}</span></span><span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
   };
 
   /* ---------- router ---------- */
@@ -1866,44 +1893,41 @@
       <span class="tile__trail">${fmt(mealEaten(today(), m.id))} / ${fmt(mealTarget(today(), m.id))} 份</span></a></li>`).join('')}</ul>`);
 
   /* quantity sheet (meal detail) */
-  const qtySheet = (kind, id, amount) => {
+  // 游標停在數量並選取原本的數字，打字就蓋掉；餐次從新增頁進來時已經選過，就不再問
+  const qtySheet = (kind, id, amount, unit, nm = '') => {
     const r = route();
-    const meal = r.name === 'add' && hasSlot(r.a) ? r.a : null;
+    const fixed = r.name === 'add' && hasSlot(r.a) ? r.a : null;
     const date = r.name === 'add' ? (r.b || today()) : today();
+    const src = sourceOf(kind, id);
+    if (!src) return;
+    let head, units, u = 'raw', n = amount ?? 1;
     if (kind === 'food') {
-      const f = FOODS.find((x) => x.id === id);
-      openSheet(`<form data-qty="food:${f.id}">
-        <h2 id="sheet-title">${f.name}</h2><p class="sheet__sub">${CAT[f.cat].name}${f.lv ? `（${lvOf(f.cat, f.lv).name}）` : ''}，1 份 ${f.note ? `${f.note} ` : ''}${f.per} ${f.unit}，約 ${catKcal(f.cat, f.lv)} kcal</p>
-        ${mealSelect(meal, date)}
-        <div class="field-row">
-          <label class="field"><span>數量</span><input name="amount" type="number" inputmode="decimal" min="0" step="any" value="${amount ?? (f.pc ? 1 : f.per)}" required></label>
-          <label class="field"><span>單位</span><select name="unit">${f.pc ? `<option value="pc" ${amount == null ? 'selected' : ''}>${f.pc.name}（${f.pc.g} ${f.unit}）</option>` : ''}<option value="raw" ${amount != null ? 'selected' : ''}>${f.unit}</option><option value="serv">份</option></select></label>
-        </div>
-        <div class="calc" data-calc></div>
-        <p class="form-help" aria-live="polite" data-help></p>
-        <button class="btn btn--wide" type="submit">${icon('add')}加入</button>
-        <input type="hidden" name="date" value="${date}">
-      </form>`);
+      const f = src;
+      if (amount == null) { // 沒指定就用這樣食物上次填的單位和數字
+        const last = state.logs.findLast((l) => l.ref?.kind === 'food' && l.ref.id === id);
+        ({ u, n } = last ? usedUnit(last) : f.pc ? { u: 'pc', n: 1 } : { u: 'raw', n: f.per });
+      } else u = unit === 'serv' || (unit === 'pc' && f.pc) ? unit : 'raw';
+      head = `<h2 id="sheet-title">${esc(nm || f.name)}</h2><p class="sheet__sub">${nm ? `用「${f.name}」換算，` : ''}${CAT[f.cat].name}${f.lv ? `（${lvOf(f.cat, f.lv).name}）` : ''}，1 份 ${f.note ? `${f.note} ` : ''}${f.per} ${f.unit}，約 ${catKcal(f.cat, f.lv)} kcal</p>`;
+      const opts = [...(f.pc ? [['pc', f.pc.name, `${f.pc.g} ${f.unit}`]] : []), ['raw', f.unit, f.unit === 'g' ? '公克' : '毫升'], ['serv', '份', `${f.per} ${f.unit}`]];
+      units = `<fieldset class="seg seg--lv" aria-label="單位">${opts.map(([v, label, sub]) => `<label><input type="radio" name="unit" value="${v}" ${v === u ? 'checked' : ''}><span>${label}<small>${sub}</small></span></label>`).join('')}</fieldset>`;
     } else {
-      const p = sourceOf(kind, id);
-      if (!p) return;
-      const unit = p.unit || '人份';
-      const ex = kind === 'recipe' ? recipeEx(p) : p.ex;
-      openSheet(`<form data-qty="${kind}:${p.id}">
-        <h2 id="sheet-title">${esc(p.name)}</h2><p class="sheet__sub">1 ${esc(unit)}：${exText(ex)}${kind === 'recipe' ? `。${esc(recipeText(p))}` : ''}</p>
-        ${mealSelect(meal, date)}
-        <div class="field-row">
-          <label class="field"><span>數量</span><input name="amount" type="number" inputmode="decimal" min="0" step="0.5" value="${amount ?? 1}" required></label>
-          <label class="field"><span>單位</span><select name="unit"><option value="raw">${esc(unit)}</option></select></label>
-        </div>
-        <div class="calc" data-calc></div>
-        <p class="form-help" aria-live="polite" data-help></p>
-        <button class="btn btn--wide" type="submit">${icon('add')}加入</button>
-        <input type="hidden" name="date" value="${date}">
-      </form>`);
+      head = `<h2 id="sheet-title">${esc(src.name)}</h2><p class="sheet__sub">1 ${esc(src.unit || '人份')}：${exText(kind === 'recipe' ? recipeEx(src) : src.ex)}${kind === 'recipe' ? `。${esc(recipeText(src))}` : ''}</p>`;
+      units = '<input type="hidden" name="unit" value="raw">';
     }
+    openSheet(`<form data-qty="${kind}:${src.id}" data-unit="${u}">
+      ${head}
+      <label class="field"><span>數量（<span data-unit-name>${esc(unitName(src, u))}</span>）</span><input name="amount" type="number" inputmode="decimal" min="0" step="${kind === 'food' ? 'any' : '0.5'}" value="${n}" required></label>
+      ${units}
+      ${fixed ? `<input type="hidden" name="meal" value="${fixed}">` : mealSelect(null, date)}
+      <div class="calc" data-calc></div>
+      <p class="form-help" aria-live="polite" data-help></p>
+      <button class="btn btn--wide" type="submit">${icon('add')}加入${fixed ? slotName(fixed) : ''}</button>
+      <input type="hidden" name="date" value="${date}"><input type="hidden" name="nm" value="${esc(nm)}">
+    </form>`);
+    sheet.querySelector('[name="amount"]').select();
     updateCalc();
   };
+  const unitName = (src, u) => (u === 'pc' ? src.pc.name : u === 'serv' ? '份' : src.unit || '人份');
   const mealSelect = (meal, date) => {
     const list = slotsFor(date);
     const pick = meal || defaultMeal(date);
@@ -1925,8 +1949,8 @@
       const f = FOODS.find((x) => x.id === id);
       const grams = unit === 'serv' ? amount * f.per : unit === 'pc' ? amount * f.pc.g : amount;
       const s = half(grams / f.per);
-      const q = unit === 'pc' ? `${fmt(amount)} ${f.pc.name}` : `${Math.round(grams)} ${f.unit}`;
-      return { ref: { kind, id, amount: Math.round(grams) }, entries: s > 0 ? [{ cat: f.cat, s, src: `${f.name} ${q}`, nm: f.name, q, ...(f.lv ? { lv: f.lv } : {}) }] : [], name: f.name, raw: grams / f.per };
+      const q = unit === 'pc' ? `${Math.round(amount * 100) / 100} ${f.pc.name}` : `${Math.round(grams)} ${f.unit}`;
+      return { ref: { kind, id, amount: Math.round(grams), u: unit, n: amount }, entries: s > 0 ? [{ cat: f.cat, s, src: `${f.name} ${q}`, nm: f.name, q, ...(f.lv ? { lv: f.lv } : {}) }] : [], name: f.name, raw: grams / f.per };
     }
     const p = sourceOf(kind, id);
     const ex = kind === 'recipe' ? recipeEx(p) : p.ex;
@@ -2320,8 +2344,44 @@
     const where = (date === today() ? '' : longDate(date).split('，')[0]) + slotName(meal);
     snack(`已加入${where}，共 ${fmt(added)} 份`);
     if (date !== today()) ui.diaryDate = date;
+    const r = route();
+    if (r.name === 'add' && r.a === meal && (r.b || today()) === date) { // 留在新增頁，接著記下一樣
+      const typed = !!ui.query;
+      ui.query = '';
+      render(false); window.scrollTo(0, 0);
+      (typed ? $('#q') : $('#main')).focus({ preventScroll: true });
+      return;
+    }
     location.hash = date === today() ? '#home' : '#diary';
     render();
+  };
+  /* 和昨天一樣：複製這一餐最近一次的紀錄（往前找 14 天） */
+  const lastSame = (date, meal) => {
+    let best = '';
+    const lo = parse(date); lo.setDate(lo.getDate() - 14);
+    const min = iso(lo);
+    state.logs.forEach((l) => { if (l.meal === meal && l.date < date && l.date >= min && l.date > best) best = l.date; });
+    return best ? { date: best, logs: state.logs.filter((l) => l.date === best && l.meal === meal) } : null;
+  };
+  const againRow = (date, meal) => {
+    const p = lastSame(date, meal);
+    if (!p) return '';
+    const y = parse(date); y.setDate(y.getDate() - 1);
+    const when = p.date === iso(y) ? (date === today() ? '昨天' : '前一天') : ` ${shortDate(p.date)} `, gs = groupLogs(p.logs);
+    return `<button class="irow irow--add irow--again" type="button" data-again="${date}|${meal}">${icon('clock', 20)}<span class="again__txt"><b>和${when}一樣</b><small>${esc(gs.map((g) => itemName(g.logs[0])).join('、'))}</small></span><span class="again__s">${fmt(sum(Object.fromEntries(p.logs.map((l, i) => [i, l.s]))))} 份</span></button>`;
+  };
+  const copyMeal = (date, meal) => {
+    const p = lastSame(date, meal);
+    if (!p) return;
+    checkpoint();
+    const gs = new Map();
+    p.logs.forEach((l) => {
+      const k = groupKey(l);
+      if (!gs.has(k)) gs.set(k, uid());
+      state.logs.push({ ...l, id: uid(), g: gs.get(k), date });
+    });
+    save(); render();
+    snack(`${slotName(meal)}已加入 ${gs.size} 樣`);
   };
 
   document.addEventListener('submit', async (e) => {
@@ -2336,6 +2396,8 @@
       if (!(amount > 0)) { form.amount.setAttribute('aria-invalid', ''); help.textContent = '請輸入大於 0 的數量。'; form.amount.focus(); return; }
       const res = entriesFor(kind, id, amount, form.unit.value);
       if (!res.entries.length) { help.textContent = '不到 0.5 份，可以略過不記。'; return; }
+      const nm = form.nm.value;
+      if (nm) { res.entries.forEach((x) => { x.nm = nm; }); res.name = nm; }
       const date = form.date.value, meal = form.meal.value;
       if (isDuplicate(res.ref, date, meal)) {
         const ok = await ask('警告', `${esc(slotName(meal))}已經有「${esc(res.name)}」，還要再加入一筆嗎？`, '加入');
@@ -2565,11 +2627,13 @@
     if (qf) {
       const f = FOODS.find((x) => x.id === qf.dataset.qty.split(':')[1]);
       const toG = { raw: 1, serv: f.per, pc: f.pc?.g || 1 };
-      const prev = qf.dataset.unit || e.target.querySelector('option[selected]')?.value || 'raw';
+      const prev = qf.dataset.unit || 'raw';
       const g = (parseFloat(qf.amount.value) || 0) * toG[prev];
       const v = g / toG[e.target.value];
       qf.amount.value = e.target.value === 'raw' ? Math.round(v) : Math.round(v * 10) / 10;
       qf.dataset.unit = e.target.value;
+      qf.querySelector('[data-unit-name]').textContent = unitName(f, e.target.value);
+      qf.amount.focus(); qf.amount.select();
       updateCalc();
     }
     if (e.target.name === 'chartview') {
@@ -2636,6 +2700,7 @@
     if (d.openMealSheet !== undefined) mealSheet();
     if (t.matches('#sheet a')) closeSheet();
     if (d.addMeal) location.hash = `#add/${d.addMeal}/${d.addDate}`;
+    if (d.again) copyMeal(...d.again.split('|'));
     if (d.entry) editSheet(d.entry);
     if (d.tab) {
       ui.addTab = d.tab;
@@ -2648,7 +2713,7 @@
       $('#add-results').innerHTML = addResults();
       $(`[data-cat-filter="${d.catFilter}"]`)?.focus();
     }
-    if (d.pick) { const [kind, id, amount] = d.pick.split(':'); qtySheet(kind, id, amount ? parseFloat(amount) : undefined); }
+    if (d.pick) { const [kind, id, amount, unit] = d.pick.split(':'); qtySheet(kind, id, amount ? parseFloat(amount) : undefined, unit, d.pickName); }
     if (d.quickAdd !== undefined) quickSheet(d.quickAdd);
     if (d.newProduct !== undefined) productSheet(null, d.newProduct || '');
     if (d.editProduct) productSheet(d.editProduct);
