@@ -193,6 +193,15 @@
     s.training = t && typeof t === 'object' && okDate(t.date) && num(t.start, 0, 9e15) != null ? { rid: okId(t.rid) ? t.rid : null, name: str(t.name, 12, '訓練'), date: t.date, start: t.start, open: num(t.open, -1, 99) ?? -1,
       items: items(t.items).map((i) => ({ m: i.m, reps: repsOk(i.reps), ...(i.skip ? { skip: true } : {}), sets: list(i.sets).slice(0, 40).map((y) => ({ kg: num(y.kg, 0, 999), reps: num(y.reps, 1, 999) ?? 10, ...extra(y), done: !!y.done })) })).filter((i) => i.sets.length) } : null;
     if (s.training && !s.training.items.length) s.training = null;
+    // 倒數計時：步驟要對得到今天的組，不然就不接著跑
+    const c = s.training && t.clock;
+    if (c && typeof c === 'object') {
+      const steps = list(c.steps).slice(0, 900).map((x) => ({ t: ['ready', 'work', 'rest'].includes(x.t) ? x.t : 'rest', s: Math.round(num(x.s, 1, 999) ?? 1), ...(x.t === 'work' ? { i: x.i, j: x.j } : {}) }));
+      const at = num(c.at, 0, steps.length - 1), end = num(c.end, 0, 9e15), left = num(c.left, 0, 999000);
+      if (steps.length && Number.isInteger(at) && (end != null || left != null) && steps.every((x) => x.t !== 'work' || s.training.items[x.i]?.sets[x.j])) s.training.clock = { kind: c.kind === 'run' ? 'run' : 'rest', steps, at, end: end ?? 0, left };
+    }
+    const r = s.rests && typeof s.rests === 'object' ? s.rests : {};
+    s.rests = { lift: Math.round(num(r.lift, 0, 999) ?? 90), sec: Math.round(num(r.sec, 0, 999) ?? 45), hiit: Math.round(num(r.hiit, 0, 999) ?? 15) }; // 休息秒數：組間、棒式、間歇
     s.nextRid = s.routines.some((x) => x.id === s.nextRid) ? s.nextRid : null;
     const sids = new Set(s.sessions.map((x) => x.id));
     s.workouts.forEach((w) => { if (w.sid != null && !sids.has(w.sid)) delete w.sid; });
@@ -1181,11 +1190,187 @@
   };
   const routineLast = (r) => { const s = sessionsDesc().find((x) => x.rid === r.id); return s ? `，上次 ${shortDate(s.date)}` : '，還沒練過'; };
 
+  /* ---------- 倒數計時 ----------
+     clock 存在 training 裡：steps 是準備、動作、休息的順序，at 是第幾步，end 是這一步結束的時刻，
+     left 是暫停時剩下的毫秒（沒暫停是 null）。用時刻算，畫面卡住或重新整理也不會慢掉。
+     kind：run 是整頁的倒數，rest 是組間休息的小條 */
+  let audio = null, wake = null, clockTimer = 0, lastBeep = '';
+  const unlockAudio = () => { // iPhone 要在手指點下去的當下才能開聲音
+    try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== 'running') audio.resume(); } catch { audio = null; }
+  };
+  const beep = (hz, sec = 0.12, wait = 0) => {
+    if (!audio || audio.state !== 'running') return;
+    const o = audio.createOscillator(), g = audio.createGain(), t0 = audio.currentTime + wait;
+    o.frequency.value = hz; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + sec);
+    o.start(t0); o.stop(t0 + sec + 0.02);
+  };
+  const clockOf = () => state.training?.clock ?? null;
+  const clockLeft = (c) => Math.max(0, c.left ?? c.end - Date.now());
+  const mmss = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  const spanText = (sec) => [sec >= 60 ? `${Math.floor(sec / 60)} 分` : '', sec % 60 || sec < 60 ? `${sec % 60} 秒` : ''].filter(Boolean).join(' ');
+  // 計時中不讓螢幕自動關掉；不支援的手機就照一般設定
+  const syncClock = () => {
+    const c = clockOf(), on = !!c && c.left == null;
+    if (on && !clockTimer) clockTimer = setInterval(tickClock, 200);
+    if (!on) { clearInterval(clockTimer); clockTimer = 0; }
+    if (on && !wake && document.visibilityState === 'visible' && navigator.wakeLock) {
+      wake = navigator.wakeLock.request('screen').then((w) => { w.addEventListener('release', () => { wake = null; }); return w; }).catch(() => { wake = null; });
+    }
+    if (!on && wake) { wake.then((w) => w?.release()); wake = null; }
+  };
+  const startClock = (kind, steps) => {
+    unlockAudio(); lastBeep = '';
+    state.training.clock = { kind, steps, at: 0, end: Date.now() + steps[0].s * 1000, left: null };
+    syncClock();
+  };
+  const restSteps = (s) => [{ t: 'rest', s }];
+  // 打勾後開始組間休息；全部做完或關掉就不計
+  const restAfterSet = (m) => {
+    const T = state.training, n = trainCount(T);
+    if (moveMode(m) === 'min' || !state.rests.lift || n.done >= n.all) { delete T.clock; syncClock(); return; }
+    startClock('rest', restSteps(state.rests.lift));
+  };
+  const endClock = (msg) => { delete state.training.clock; syncClock(); save(); if (location.hash === '#train') render(); if (msg) snack(msg, false); };
+  const markWork = (st, reps) => { const x = state.training.items[st.i]?.sets[st.j]; if (x) { x.reps = reps; x.kg ??= 0; x.done = true; } };
+  // 換到下一步。late 是超過的毫秒：離開畫面太久就停在下一步等你，不會把沒做的組打勾
+  const nextStep = (late = 0) => {
+    const T = state.training, c = T.clock, was = c.steps[c.at];
+    if (c.at + 1 >= c.steps.length) {
+      if (late < 2000) { beep(880, 0.18); beep(1175, 0.4, 0.2); navigator.vibrate?.([80, 60, 160]); }
+      if (c.kind === 'rest') { delete T.clock; syncClock(); save(); $('.rbar')?.remove(); return; }
+      const n = c.steps.filter((x) => x.t === 'work' && T.items[x.i]?.sets[x.j]?.done).length;
+      if (was.i != null) openNextMove(was.i);
+      return endClock(`倒數完成，${n} 組已打勾`);
+    }
+    c.at += 1;
+    const st = c.steps[c.at];
+    if (late > 2000) { c.left = st.s * 1000; c.away = true; } else c.end = Date.now() - late + st.s * 1000;
+    if (st.t === 'work') beep(1047, 0.4); else beep(523, 0.3);
+    navigator.vibrate?.(st.t === 'work' ? 120 : 60);
+    save(); syncClock(); paintClock();
+  };
+  const tickClock = () => {
+    const c = clockOf();
+    if (!c || c.left != null) return syncClock();
+    const st = c.steps[c.at];
+    if (c.end - Date.now() > st.s * 1000) c.end = Date.now() + st.s * 1000; // 手機時間被往回調
+    const left = c.end - Date.now();
+    if (left <= 0) { if (st.t === 'work') markWork(st, st.s); return nextStep(-left); }
+    const sec = Math.ceil(left / 1000), key = `${c.at}|${sec}`;
+    if (sec <= 3 && key !== lastBeep) { lastBeep = key; beep(784, 0.1); }
+    paintClock();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && clockOf()) { tickClock(); syncClock(); } });
+  document.addEventListener('pointerdown', () => { if (clockOf()) unlockAudio(); }); // 重新整理後，點一下畫面聲音就回來
+  const PHASE = { ready: '準備', work: '動作', rest: '休息' };
+  const clockParts = (c) => {
+    const T = state.training, st = c.steps[c.at], ms = clockLeft(c), name = (x) => moveName(T.items[x.i].m);
+    const work = c.steps.filter((x) => x.t === 'work'), no = c.steps.slice(0, c.at + 1).filter((x) => x.t === 'work').length;
+    const next = c.steps.slice(c.at + 1).find((x) => x.t === 'work'), total = Math.ceil((ms + c.steps.slice(c.at + 1).reduce((a, x) => a + x.s * 1000, 0)) / 1000);
+    return { t: st.t, left: mmss(Math.ceil(ms / 1000)), p: Math.min(1, ms / (st.s * 1000)), phase: `${PHASE[st.t]}${c.left != null ? '，暫停中' : ''}`,
+      name: st.t === 'work' ? name(st) : next ? `接下來：${name(next)}` : '', no: `第 ${st.t === 'work' ? no : no + 1} / ${work.length} 組，全部還有 ${mmss(total)}`,
+      after: c.left != null && c.away ? '你剛剛離開了畫面，準備好再按繼續。' : st.t !== 'work' ? '' : next ? `下一個：${name(next)}` : '最後一組',
+      pause: c.left != null ? '繼續' : '暫停', skip: st.t === 'work' ? '提早結束' : st.t === 'rest' ? '跳過休息' : '直接開始' };
+  };
+  const paintClock = () => {
+    const c = clockOf(), box = $('.cd, .rbar');
+    if (!c || !box) return;
+    if (c.kind === 'rest') { $('[data-cd="left"]').textContent = mmss(Math.ceil(clockLeft(c) / 1000)); return; }
+    const v = clockParts(c);
+    box.dataset.phase = v.t; box.style.setProperty('--p', v.p);
+    ['left', 'phase', 'name', 'no', 'after', 'pause', 'skip'].forEach((k) => { const el = $(`[data-cd="${k}"]`); if (el && el.textContent !== v[k]) el.textContent = v[k]; });
+  };
+  const pageClock = (c) => {
+    const v = clockParts(c);
+    return `<section class="cd" data-phase="${v.t}" style="--p: ${v.p}" aria-label="倒數計時">
+        <p class="cd__no" data-cd="no">${v.no}</p>
+        <div aria-live="polite"><p class="cd__phase" data-cd="phase">${v.phase}</p><h2 class="cd__name" data-cd="name">${esc(v.name)}</h2></div>
+        <div class="cd__ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="cd__track" cx="100" cy="100" r="92"/><circle class="cd__bar" cx="100" cy="100" r="92" pathLength="1" transform="rotate(-90 100 100)"/></svg><b data-cd="left" role="timer">${v.left}</b></div>
+        <p class="cd__after" data-cd="after">${esc(v.after)}</p></section>
+      <div class="tbar"><div class="tbar__in cd__acts"><button class="btn btn--text" type="button" data-clock="stop">結束計時</button><button class="btn btn--tonal" type="button" data-clock="skip" data-cd="skip">${v.skip}</button><button class="btn" type="button" data-clock="pause" data-cd="pause">${v.pause}</button></div></div>`;
+  };
+  const restBar = (c) => `<div class="rbar"><span>休息 <b data-cd="left" role="timer">${mmss(Math.ceil(clockLeft(c) / 1000))}</b></span><button class="btn btn--text" type="button" data-clock="-15" aria-label="休息少 15 秒">−15</button><button class="btn btn--text" type="button" data-clock="15" aria-label="休息多 15 秒">+15</button><button class="btn btn--text" type="button" data-clock="skip">跳過</button></div>`;
+  const clockAct = (a) => {
+    const c = clockOf();
+    if (!c) return;
+    const st = c.steps[c.at];
+    if (a === 'stop') return endClock('已結束計時，做完的組會保留');
+    if (a === 'pause') {
+      if (c.left != null) { c.end = Date.now() + c.left; c.left = null; delete c.away; } else c.left = clockLeft(c);
+      save(); syncClock(); return paintClock();
+    }
+    if (a === 'skip') {
+      if (c.kind === 'rest') { delete state.training.clock; syncClock(); save(); $('.rbar')?.remove(); $('[data-train-finish]')?.focus({ preventScroll: true }); return; }
+      if (st.t === 'work') { const did = Math.round(st.s - clockLeft(c) / 1000); if (did >= 1) markWork(st, did); } // 記實際做了幾秒
+      c.left = null; delete c.away;
+      return nextStep();
+    }
+    c.end += Number(a) * 1000;
+    if (c.end <= Date.now()) return clockAct('skip');
+    st.s = Math.max(1, Math.min(999, st.s + Number(a)));
+    save(); paintClock();
+  };
+  const isHiit = (m) => CATALOG.get(moveName(m))?.g === '間歇';
+  // 設定倒數：間歇動作預設一起輪流做，棒式只做自己
+  const intervalSheet = (i) => {
+    const T = state.training, it = T.items[i], hiit = isHiit(it.m), left = it.sets.filter((x) => !x.done);
+    const can = T.items.map((x, k) => k).filter((k) => moveMode(T.items[k].m) === 'sec' && !isFinished(T.items[k]));
+    openSheet(`<form data-interval="${hiit ? 'hiit' : 'sec'}" novalidate><h2 id="sheet-title">倒數計時</h2><p class="sheet__sub">時間到會響，做完的組自動打勾。開始前有 10 秒準備。</p>
+      ${can.length > 1 ? `<h3 class="sheet__h3">輪流做這些動作</h3>${can.map((k) => `<label class="tcheck tcheck--row"><input type="checkbox" name="mv" value="${k}" ${k === i || (hiit && isHiit(T.items[k].m)) ? 'checked' : ''}>${esc(moveName(T.items[k].m))}</label>`).join('')}` : `<input type="hidden" name="mv" value="${i}">`}
+      ${hiit ? `<h3 class="sheet__h3">常用設定</h3><div class="chips">${[[20, 10, 8], [30, 30, 8], [40, 20, 5]].map(([w, r, n]) => `<button class="chip" type="button" data-iv-set="${w}|${r}|${n}">做 ${w} 休 ${r}，${n} 輪</button>`).join('')}</div>` : ''}
+      ${numStep('work', '每次做幾秒', left[0]?.reps ?? 30, 5, 'inputmode="numeric"')}${numStep('pause', '中間休息幾秒', state.rests[hiit ? 'hiit' : 'sec'], 5, 'inputmode="numeric"')}${numStep('rounds', '每個動作做幾輪', left.length || 3, 1, 'inputmode="numeric"')}
+      <p class="form-help form-help--plain" aria-live="polite" data-help></p>
+      <div class="sheet__actions sheet__actions--split"><button class="btn btn--text" type="button" data-sheet-close>取消</button><button class="btn" type="submit">開始</button></div></form>`, true);
+    intervalTotal(sheet.querySelector('form'));
+  };
+  const intervalRead = (form) => {
+    const n = (k) => (form[k].value === '' ? NaN : Number(form[k].value));
+    return { ks: [...form.querySelectorAll('[name="mv"]')].filter((x) => x.type === 'hidden' || x.checked).map((x) => Number(x.value)), work: n('work'), pause: n('pause'), rounds: n('rounds') };
+  };
+  const intervalSteps = ({ ks, work, pause, rounds }, from = () => 0) => {
+    const steps = [{ t: 'ready', s: 10 }];
+    for (let r = 0; r < rounds; r += 1) ks.forEach((i) => { if (r || i !== ks[0]) { if (pause) steps.push({ t: 'rest', s: pause }); } steps.push({ t: 'work', s: work, i, j: from(i) + r }); });
+    return steps;
+  };
+  const intervalBad = (v) => {
+    const T = state.training, whole = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
+    if (!v.ks.length) return ['mv', '至少選一個動作。'];
+    if (!whole(v.work, 1, 999)) return ['work', '每次做幾秒請填 1 到 999 的整數。'];
+    if (!whole(v.pause, 0, 999)) return ['pause', '休息請填 0 到 999 的整數，不休息填 0。'];
+    const room = Math.min(...v.ks.map((i) => MAX_SETS - doneOf(T.items[i])));
+    return whole(v.rounds, 1, room) ? null : ['rounds', room > 0 ? `輪數請填 1 到 ${room} 的整數。` : `一個動作最多 ${MAX_SETS} 組，已經做滿了。`];
+  };
+  const intervalTotal = (form) => {
+    const v = intervalRead(form), bad = intervalBad(v), steps = bad ? [] : intervalSteps(v);
+    form.querySelector('[data-help]').textContent = bad ? bad[1] : `共 ${v.ks.length * v.rounds} 組，連準備 ${spanText(steps.reduce((a, x) => a + x.s, 0))}。`;
+    form.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+  };
+  const startInterval = (form) => {
+    const T = state.training, v = intervalRead(form), bad = intervalBad(v);
+    if (bad) { form.querySelector('[data-help]').textContent = bad[1]; const f = form.querySelector(`[name="${bad[0]}"]`); f.setAttribute('aria-invalid', ''); f.focus(); return; }
+    const from = new Map();
+    v.ks.forEach((i) => { // 已經打勾的組不動，剩下的換成這次設定的輪數和秒數
+      const it = T.items[i], done = it.sets.filter((x) => x.done), like = it.sets.find((x) => !x.done) || done.at(-1);
+      from.set(i, done.length);
+      it.sets = [...done, ...Array.from({ length: v.rounds }, () => ({ ...like, reps: v.work, done: false }))];
+    });
+    state.rests[form.dataset.interval] = v.pause;
+    startClock('run', intervalSteps(v, (i) => from.get(i)));
+    save(); closeSheet(); render(false); window.scrollTo(0, 0); $('[data-clock="pause"]')?.focus({ preventScroll: true });
+  };
+  const restText = () => (state.rests.lift ? `組間休息 ${spanText(state.rests.lift)}` : '組間休息不計時');
+  const restSheet = () => openSheet(`<h2 id="sheet-title">組間休息</h2><p class="sheet__sub">每組打勾後自動開始倒數，時間到會響。</p>
+      <div class="chips">${[0, 30, 60, 90, 120, 180, 240].map((v) => `<button class="chip" type="button" data-rest-set="${v}" aria-pressed="${state.rests.lift === v}">${v ? spanText(v) : '不計時'}</button>`).join('')}</div>
+      <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>關閉</button></div>`, true);
+
   /* #train：正在練 */
   const pageTrain = () => {
     const T = state.training, n = trainCount(T);
     topbar(`<a class="icon-btn" href="#home" aria-label="返回首頁">${icon('back')}</a><h1>${esc(T.name)}</h1><button class="btn btn--text" type="button" data-train-swap>換課表</button>`);
     document.title = `FitPlanner 訓練，${T.name}`;
+    syncClock();
+    if (T.clock?.kind === 'run') { $('#topbar').querySelector('[data-train-swap]').remove(); return pageClock(T.clock); }
     const minCell = (x, i, j, m) => { const ks = extrasOf(m); return ks.length || cardioText(x) ? `<button class="set__val" type="button" data-set-edit="${i}|${j}" aria-label="第 ${j + 1} 組${cardioText(x) || `${EXTRA[ks[0]][0]}未填`}，點一下修改"><small>${cardioText(x) || `填${EXTRA[ks[0]][0]}`}</small></button>` : '<span></span>'; };
     const setRow = (x, i, j, m) => `<li class="set ${x.done ? 'is-done' : ''}"><span class="set__n">第 ${j + 1} 組</span>
         ${moveMode(m) === 'min' ? minCell(x, i, j, m) : `<button class="set__val" type="button" data-set-edit="${i}|${j}" aria-label="第 ${j + 1} 組重量，${kgText(x.kg)}，點一下修改">${x.kg ? `${x.kg} <small>kg</small>` : `<small>${x.kg == null ? '填重量' : '自體重'}</small>`}</button>`}
@@ -1199,12 +1384,13 @@
           <span><span class="ex__name">${esc(moveName(it.m))}</span><span class="ex__sub">${sub}</span></span>
           <span class="ex__count">${dn} / ${it.skip ? dn : it.sets.length} 組</span>${icon(open ? 'up' : fin && !it.skip ? 'check' : 'down', 22)}</button>
         ${open ? `${it.skip ? '' : `<ol class="sets">${it.sets.map((x, j) => setRow(x, i, j, it.m)).join('')}</ol>`}
+          ${moveMode(it.m) === 'sec' && !fin ? `<div class="ex__cd"><button class="btn btn--tonal btn--wide" type="button" data-interval-open="${i}">${icon('clock', 20)}倒數計時</button></div>` : ''}
           <div class="ex__acts"><button class="btn btn--text" type="button" data-lift-open="${it.m}">過去紀錄</button>${it.skip ? '' : `<button class="btn btn--text" type="button" data-set-add="${i}" ${it.sets.length >= MAX_SETS ? 'disabled' : ''}>加一組</button><button class="btn btn--text" type="button" data-move-swap="${i}">換動作</button>`}<button class="btn btn--text" type="button" data-ex-skip="${i}">${it.skip ? '還是要練' : '今天跳過'}</button></div>` : ''}</li>`;
     };
-    return `<div class="tprog"><p><b>${n.done} / ${n.all} 組</b><span data-elapsed>${elapsedText(T)}</span></p><span class="bar" aria-hidden="true"><span style="--p: ${n.all ? n.done / n.all : 0}"></span></span></div>
+    return `<div class="tprog"><p><b>${n.done} / ${n.all} 組</b><span data-elapsed>${elapsedText(T)}</span></p><span class="bar" aria-hidden="true"><span style="--p: ${n.all ? n.done / n.all : 0}"></span></span><button class="btn btn--text tprog__rest" type="button" data-rest-open>${icon('clock', 18)}${restText()}</button></div>
       <ol class="exs">${T.items.map(row).join('')}</ol>
       <div class="exs"><button class="irow irow--add" type="button" data-move-add>${icon('add', 20)}<span>加一個動作</span></button></div>
-      <div class="tbar"><div class="tbar__in"><button class="btn btn--wide ${n.all && n.done === n.all ? '' : 'btn--tonal'}" type="button" data-train-finish>完成訓練</button></div></div>`;
+      <div class="tbar"><div class="tbar__in">${T.clock ? restBar(T.clock) : ''}<button class="btn btn--wide ${n.all && n.done === n.all ? '' : 'btn--tonal'}" type="button" data-train-finish>完成訓練</button></div></div>`;
   };
   const elapsedText = (T) => { const m = trainMin(T); return m > 240 ? `${shortDate(T.date)}開始` : `已練 ${m} 分`; };
   setInterval(() => { const el = document.querySelector('[data-elapsed]'); if (el && state.training) el.textContent = elapsedText(state.training); }, 20000);
@@ -1616,6 +1802,7 @@
       inp.value = tidyKg(Math.min(999, Math.max(name === 'reps' ? 1 : 0, (parseFloat(inp.value) || 0) + Number(by))));
       inp.removeAttribute('aria-invalid');
       if (inp.form.dataset.set) linkRest(inp.form);
+      if (inp.form.dataset.interval) intervalTotal(inp.form);
     }
     if (!T) return;
     const redraw = (focus) => { save(); render(); $(focus)?.focus({ preventScroll: true }); };
@@ -1624,10 +1811,15 @@
       const [i, j] = two(d.setOk), x = T.items[i].sets[j];
       if (!x.done && x.kg == null) { setSheet(i, j); return; } // 第一次練，先填重量
       x.done = !x.done;
-      if (x.done) { navigator.vibrate?.(20); openNextMove(i); }
+      if (x.done) { navigator.vibrate?.(20); openNextMove(i); restAfterSet(T.items[i].m); }
       redraw(T.open === i ? `[data-set-ok="${i}|${j}"]` : T.open >= 0 ? `[data-ex-open="${T.open}"]` : '[data-train-finish]');
     }
     if (d.setEdit) setSheet(...two(d.setEdit));
+    if (d.clock) clockAct(d.clock);
+    if (d.intervalOpen) intervalSheet(Number(d.intervalOpen));
+    if (d.ivSet) { const f = t.closest('form'); [f.work.value, f.pause.value, f.rounds.value] = d.ivSet.split('|'); intervalTotal(f); }
+    if (d.restOpen !== undefined) restSheet();
+    if (d.restSet) { state.rests.lift = Number(d.restSet); if (!state.rests.lift && T.clock?.kind === 'rest') { delete T.clock; syncClock(); } save(); closeSheet(); render(); $('[data-rest-open]')?.focus({ preventScroll: true }); }
     if (d.setAdd) { const s = T.items[d.setAdd].sets, l = s.at(-1); s.push({ ...(l || { kg: null, reps: 10 }), done: false }); redraw(`[data-set-add="${d.setAdd}"]`); }
     if (d.setDel) {
       const [i, j] = two(d.setDel), it = T.items[i];
@@ -1664,6 +1856,7 @@
       if (!name) { help.textContent = '請先打動作名稱，或點下面的動作。'; form.rtq.focus(); return; }
       applyMove(form, moveId(name, ui.pick.k));
     }
+    if (form.dataset.interval) startInterval(form);
     if (form.dataset.set) {
       const [i, j] = form.dataset.set.split('|').map(Number), it = state.training.items[i], x = it.sets[j];
       const k = moveMode(it.m), kg = k && !form.kg?.value ? 0 : parseFloat(form.kg.value), reps = parseFloat(form.reps.value);
@@ -1671,9 +1864,11 @@
       if (!goodKg(Number.isFinite(kg) ? kg : null)) return bad(form.kg, '請填重量，0 到 999 kg。自體重動作填 0。');
       if (!goodReps(reps)) return bad(form.reps, `${MODES[k].what}請填 1 到 999 的整數。`);
       for (const [f, [what, , hi]] of Object.entries(EXTRA)) { if (!form[f]) continue; const v = parseFloat(form[f].value) || 0; if (v < 0 || v > hi) return bad(form[f], `${what}請填 0 到 ${hi}，可以留空。`); if (v) x[f] = tidyKg(v); else delete x[f]; }
+      const fresh = !x.done;
       Object.assign(x, { kg: tidyKg(kg), reps, done: true });
       if (form.rest?.checked) it.sets.forEach((y) => { if (!y.done) y.kg = x.kg; });
       openNextMove(i);
+      if (fresh) restAfterSet(it.m);
       save(); closeSheet(); render();
     }
   };
@@ -2770,6 +2965,7 @@
     if (e.target.closest('form[data-qty]')) updateCalc();
     if (e.target.name === 'rtk') ui.pick.k = e.target.value;
     if (e.target.name === 'rtq') { $('#rt-chips').innerHTML = pickChips(e.target.value.trim()); e.target.form.querySelector('[data-help]').textContent = ''; }
+    if (e.target.closest('form[data-interval]')) intervalTotal(e.target.form);
     if (e.target.closest('form[data-set]')) { if (e.target.name === 'rest') e.target.dataset.touched = '1'; else if (e.target.name === 'kg') linkRest(e.target.form); }
     if (e.target.closest('form[data-plan]')) updatePlanSums();
     if (e.target.closest('form[data-weight]')) updateBmi();
@@ -3191,6 +3387,7 @@
   // 先載入 IndexedDB 的照片（通常不到 0.1 秒），再畫第一個畫面
   loadPhotos().catch(() => {}).finally(() => { render(false); lastRoute = location.hash; });
 
+  syncClock(); // 重新整理後接著倒數
   // 離線快取（PWA）：只在 HTTPS 或 localhost 啟用
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
