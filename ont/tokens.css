@@ -34,6 +34,10 @@
   --cat-grain: oklch(92% 0.06 95); --cat-protein: oklch(91% 0.045 25); --cat-veg: oklch(91% 0.06 150);
   --cat-fruit: oklch(91% 0.055 60); --cat-dairy: oklch(91% 0.04 220); --cat-fat: oklch(90% 0.04 290);
   --cat-ink: oklch(25% 0.02 var(--hue));
+  /* 六大類圓圈的進度色：同色相、較深，在卡片底色上看得清楚 */
+  --mark-l: 58%;
+  --mark-grain: oklch(var(--mark-l) 0.12 85); --mark-protein: oklch(var(--mark-l) 0.15 25); --mark-veg: oklch(var(--mark-l) 0.14 150);
+  --mark-fruit: oklch(var(--mark-l) 0.14 55); --mark-dairy: oklch(var(--mark-l) 0.11 225); --mark-fat: oklch(var(--mark-l) 0.13 290);
 
   --font-display: "Poppins", "Noto Sans TC", ui-sans-serif, sans-serif;
   --font-body: "Poppins", "Noto Sans TC", ui-sans-serif, sans-serif;
@@ -57,7 +61,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    color-scheme: dark;
+    color-scheme: dark; --mark-l: 76%; --color-error: oklch(76% 0.13 27);
     --color-paper: oklch(17.5% 0.012 var(--hue)); --color-paper-2: oklch(22% 0.016 var(--hue)); --color-paper-3: oklch(26% 0.02 var(--hue));
     --color-ink: oklch(92% 0.012 var(--hue)); --color-ink-2: oklch(82% 0.015 var(--hue)); --color-muted: oklch(68% 0.02 var(--hue)); --color-rule: oklch(36% 0.02 var(--hue));
     --color-accent: oklch(80% 0.17 var(--hue)); --color-accent-deep: oklch(72% 0.15 var(--hue)); --color-accent-ink: oklch(22% 0.06 var(--hue));
@@ -70,7 +74,7 @@
   }
 }
 :root[data-theme="dark"] {
-  color-scheme: dark;
+  color-scheme: dark; --mark-l: 76%; --color-error: oklch(76% 0.13 27);
   --color-paper: oklch(17.5% 0.012 var(--hue)); --color-paper-2: oklch(22% 0.016 var(--hue)); --color-paper-3: oklch(26% 0.02 var(--hue));
   --color-ink: oklch(92% 0.012 var(--hue)); --color-ink-2: oklch(82% 0.015 var(--hue)); --color-muted: oklch(68% 0.02 var(--hue)); --color-rule: oklch(36% 0.02 var(--hue));
   --color-accent: oklch(80% 0.17 var(--hue)); --color-accent-deep: oklch(72% 0.15 var(--hue)); --color-accent-ink: oklch(22% 0.06 var(--hue));

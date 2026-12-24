@@ -64,11 +64,20 @@ svg use { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: r
 .mini { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
 .mini svg { flex: none; width: var(--size-mini); height: var(--size-mini); transform: rotate(-90deg); }
 .mini circle { fill: none; stroke-width: 5.5; stroke-linecap: round; }
-.mini .t { stroke: var(--color-accent-track); }
-.mini .b { stroke: var(--color-accent); transition: stroke-dashoffset var(--dur-long) var(--ease-out); }
+.mini[data-cat="grain"] { --t: var(--cat-grain); --m: var(--mark-grain); }
+.mini[data-cat="protein"] { --t: var(--cat-protein); --m: var(--mark-protein); }
+.mini[data-cat="veg"] { --t: var(--cat-veg); --m: var(--mark-veg); }
+.mini[data-cat="fruit"] { --t: var(--cat-fruit); --m: var(--mark-fruit); }
+.mini[data-cat="dairy"] { --t: var(--cat-dairy); --m: var(--mark-dairy); }
+.mini[data-cat="fat"] { --t: var(--cat-fat); --m: var(--mark-fat); }
+.mini .t { stroke: var(--t); }
+.mini .b { stroke: var(--m); transition: stroke-dashoffset var(--dur-long) var(--ease-out); }
 .mini__txt { min-width: 0; line-height: 1.25; }
 .mini__txt b { display: block; font: 500 var(--text-sm)/1.25 var(--font-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mini__txt span { font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap; }
+.mini__txt > span { display: block; font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap; }
+.mini__txt b { font-size: var(--text-md); }
+.mini__txt small { font: 500 var(--text-xs)/1 var(--font-body); }
+.mini[data-over] b { color: var(--color-error); }
 
 .empty-card { margin: var(--space-xs) var(--space-md) var(--space-md); padding: var(--space-lg); border-radius: var(--radius-card); background: var(--color-paper-2); }
 .empty-card h2 { font: 500 var(--text-lg)/1.3 var(--font-display); margin-bottom: var(--space-xs); max-width: none; }
@@ -353,19 +362,26 @@ svg use { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: r
 /* long editors keep 儲存 in reach while scrolling */
 form[data-plan] .sheet__actions, form[data-product] .sheet__actions, form[data-recipe] .sheet__actions, form[data-routine] .sheet__actions, form[data-session] .sheet__actions { position: sticky; bottom: 0; z-index: 1; margin-inline: calc(-1 * var(--space-lg)); margin-bottom: calc(-1 * (var(--space-lg) + var(--safe-bottom))); padding: var(--space-sm) var(--space-lg) max(var(--space-md), var(--safe-bottom)); background: var(--color-paper-2); border-top: var(--rule-hair) solid var(--color-rule); }
 /* remaining servings, always visible while adding food */
-.remain { display: grid; gap: var(--space-3xs); margin: 0 var(--space-md) var(--space-xs); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-input); background: var(--color-paper-2); }
-#sheet .remain { margin: var(--space-xs) 0 0; background: var(--color-paper-3); }
-.remain__lab { font-size: var(--text-xs); color: var(--color-ink-2); }
-.remain__list { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; }
-.remain__list li { display: grid; justify-items: center; gap: 0; padding-top: var(--space-3xs); border-top: 3px solid var(--t); font-size: var(--text-xs); color: var(--color-ink-2); }
-.remain__list li[data-cat="grain"] { --t: var(--cat-grain); }
-.remain__list li[data-cat="protein"] { --t: var(--cat-protein); }
-.remain__list li[data-cat="veg"] { --t: var(--cat-veg); }
-.remain__list li[data-cat="fruit"] { --t: var(--cat-fruit); }
-.remain__list li[data-cat="dairy"] { --t: var(--cat-dairy); }
-.remain__list li[data-cat="fat"] { --t: var(--cat-fat); }
-.remain__list b { font: 500 var(--text-md)/1.2 var(--font-body); color: var(--color-ink); font-variant-numeric: tabular-nums; }
-.remain__list li[data-over] b { color: var(--color-error); font-size: var(--text-sm); }
+.remain { width: calc(100% - 2 * var(--space-md)); margin: 0 var(--space-md) var(--space-xs); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-input); background: var(--color-paper-2); table-layout: fixed; border-collapse: separate; border-spacing: var(--space-3xs) 0; text-align: center; font-variant-numeric: tabular-nums; }
+#sheet .remain { width: 100%; margin: var(--space-xs) 0 0; background: var(--color-paper-3); }
+.remain caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.remain th { padding: var(--space-3xs) 0; font: 400 var(--text-xs)/1.4 var(--font-body); color: var(--color-ink-2); }
+.remain thead th { border-bottom: 3px solid var(--t); }
+.remain thead td { padding: 0; font-size: var(--text-xs); color: var(--color-ink-2); }
+.remain thead td, .remain tbody th { text-align: left; white-space: nowrap; }
+.remain tbody td { padding: var(--space-3xs) 0; font: 500 var(--text-md)/1.3 var(--font-body); color: var(--color-ink); }
+.remain td[data-over] { color: var(--color-error); font-size: var(--text-sm); white-space: nowrap; }
+.remain th[data-cat="grain"] { --t: var(--cat-grain); }
+.remain th[data-cat="protein"] { --t: var(--cat-protein); }
+.remain th[data-cat="veg"] { --t: var(--cat-veg); }
+.remain th[data-cat="fruit"] { --t: var(--cat-fruit); }
+.remain th[data-cat="dairy"] { --t: var(--cat-dairy); }
+.remain th[data-cat="fat"] { --t: var(--cat-fat); }
+/* category filter over the food list */
+.catbar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-2xs); margin: var(--space-sm) var(--space-md) 0; }
+.catbar .chip { justify-content: center; min-height: 40px; padding: 0; }
+.catbar .chip::after { inset: -2px 0; }
+.catbar .chip[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
 .calc__left { display: block; font-size: var(--text-xs); color: var(--color-ink-2); }
 .calc__left.is-over { color: var(--color-error); }
 .state__acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-xs); }
@@ -467,6 +483,10 @@ form[data-plan] .sheet__actions, form[data-product] .sheet__actions, form[data-r
 .qcard__add:active { background: color-mix(in oklab, var(--color-accent-soft) 80%, var(--color-ink)); }
 .qcard__add:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .qcard__add:disabled { opacity: 0.38; cursor: not-allowed; }
+/* home: these sit after the meals, one short row for water and weight */
+.quick--home { margin-top: var(--space-lg); }
+.quick--home .qcard:not(.qcard--wide) .qcard__main { min-height: 76px; }
+.quick--home [data-water-open] .bar { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); }
 .chips .chip { min-height: 40px; padding-inline: var(--space-sm); }
 

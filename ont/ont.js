@@ -325,7 +325,7 @@
   };
   const noteOf = (key) => state.notes[key];
 
-  const ui = { diaryDate: today(), calMonth: today().slice(0, 7), addTab: 'foods', query: '', undo: null };
+  const ui = { diaryDate: today(), calMonth: today().slice(0, 7), addTab: null, addCat: null, query: '', undo: null };
 
   /* ---------- sums ---------- */
   const eaten = (date) => {
@@ -360,10 +360,17 @@
   // 今天每一類還剩幾份：新增食物時一直看得到（驗收條件「剩餘份數隨時可見」）
   const remainOf = (date) => { const tg = dayTargets(date), e = eaten(date); return Object.fromEntries(CATS.map((c) => [c.id, tg[c.id] - e[c.id]])); };
   const leftText = (n) => (n >= 0 ? `剩 ${fmt(n)}` : `超 ${fmt(-n)}`);
-  const remainLine = (date) => {
-    const r = remainOf(date);
-    return `<div class="remain"><span class="remain__lab">${date === today() ? '今天' : shortDate(date)}還可吃</span>
-      <ul class="remain__list">${CATS.map((c) => `<li data-cat="${c.id}" ${r[c.id] < 0 ? 'data-over' : ''}><span>${c.short.slice(0, 2)}</span><b>${r[c.id] < 0 ? `超${fmt(-r[c.id])}` : fmt(r[c.id])}</b></li>`).join('')}</ul></div>`;
+  // meal 有給而且這一餐有安排份數，就多一列「這餐」
+  const remainLine = (date, meal) => {
+    const day = remainOf(date), plan = planFor(date), dayName = date === today() ? '今天' : shortDate(date);
+    const rows = [[dayName, day]];
+    if (meal && planMeal(plan, meal)) {
+      const had = (c) => state.logs.reduce((n, l) => (l.date === date && l.meal === meal && l.cat === c ? n + l.s : n), 0);
+      rows.unshift(['這餐', Object.fromEntries(CATS.map((c) => [c.id, (plan.meals[meal][c.id] || 0) - had(c.id)]))]);
+    }
+    return `<table class="remain"><caption>這餐和今天還可以吃幾份</caption>
+      <thead><tr><td>還可吃</td>${CATS.map((c) => `<th scope="col" data-cat="${c.id}">${c.short.slice(0, 2)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(([name, r]) => `<tr><th scope="row">${name}</th>${CATS.map((c) => `<td ${r[c.id] < 0 ? 'data-over' : ''}>${r[c.id] < 0 ? `超${fmt(-r[c.id])}` : fmt(r[c.id])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   };
   const mealEaten = (date, meal) => state.logs.filter((l) => l.date === date && l.meal === meal).reduce((a, l) => a + l.s, 0);
 
@@ -634,7 +641,9 @@
       <ul class="minis" aria-label="六大類">
         ${CATS.map((c) => {
           const g = tg[c.id] || 0;
-          return `<li class="mini">${miniRing(g ? t[c.id] / g : 0)}<span class="mini__txt"><b>${fmt(t[c.id])}/${fmt(g)}</b><span>${c.short}</span></span></li>`;
+          const e = t[c.id], rest = g - e;
+          const main = rest < 0 ? `<small>超過</small> ${fmt(-rest)} <small>份</small>` : !g ? '<small>沒有安排</small>' : rest === 0 ? '<small>吃完了</small>' : `<small>還有</small> ${fmt(rest)} <small>份</small>`;
+          return `<li class="mini" data-cat="${c.id}" ${rest < 0 ? 'data-over' : ''}>${miniRing(g ? e / g : e ? 1 : 0)}<span class="mini__txt"><span>${c.short}</span><b>${main}</b><span>已吃 ${fmt(e)}/${fmt(g)}</span></span></li>`;
         }).join('')}
       </ul>
       ${state.showKcal ? (() => {
@@ -751,8 +760,8 @@
     const wSub = kg != null
       ? (tgt ? (Math.abs(kg - tgt) < 0.05 ? '已到目標' : `離目標 ${Math.round(Math.abs(kg - tgt) * 10) / 10} kg`) : `${shortDate(date)}已記`)
       : (last ? `上次 ${shortDate(last.date)}` : '點一下記錄');
-    return `<div class="quick">
-      ${all ? '' : trainCard()}
+    return `<div class="quick ${all ? '' : 'quick--home'}">
+      ${all || state.training ? '' : trainCard()}
       ${workoutCard(date)}
       <section class="qcard" aria-labelledby="qw-${date}">
         <button class="qcard__main" type="button" data-water-open="${date}">
@@ -766,7 +775,7 @@
         <button class="qcard__main" type="button" data-weight-open="${date}">
           <span class="qcard__head" id="qk-${date}">${icon('scale', 20)}體重</span>
           <b>${kg ?? (last ? last.kg : '－')}<small> kg</small></b>
-          <span class="qcard__sub">${wSub}</span>
+          ${!all && kg != null ? '' : `<span class="qcard__sub">${wSub}</span>`}
         </button>
       </section>
       ${metricCards(date, all)}
@@ -775,9 +784,7 @@
   // 首頁只放勾了「顯示在首頁」的前 4 個，日記放全部打開的
   const metricCards = (date, all) => {
     const list = all ? activeMetrics() : homeMetrics();
-    if (!activeMetrics().length) {
-      return `<button class="qcard qcard--wide qcard--ghost" type="button" data-metrics-manage>${icon('add', 20)}<span>加入睡眠、步數等手錶數值</span></button>`;
-    }
+    if (!activeMetrics().length) return ''; // 還沒打開任何指標時，入口只在「個人」
     // 永遠留一個入口，打開其他指標或自訂新的
     const manage = `<button class="qcard qcard--ghost" type="button" data-metrics-manage>${icon('add', 20)}<span>新增或管理指標</span></button>`;
     return list.map((m) => {
@@ -1549,7 +1556,10 @@
   const pageHome = () => {
     brandBar();
     document.title = 'FitPlanner 首頁';
-    return dashboard(today()) + quickCards(today()) + `<p class="hint">點卡片可修改份數，長按可拖到別的餐次</p>` + mealRows(today());
+    const T = today(), any = state.logs.some((l) => l.date === T);
+    // 練到一半的訓練留在上面方便繼續，其他卡片放在餐點後面
+    return dashboard(T) + (state.training ? `<div class="quick">${trainCard()}</div>` : '') + mealRows(T)
+      + (any ? '<p class="hint">點卡片可修改份數，長按可拖到別的餐次</p>' : '') + quickCards(T);
   };
 
   const pageDiary = () => {
@@ -1733,8 +1743,9 @@
     topbar(`<a class="icon-btn" href="#${date === today() ? 'home' : 'diary'}" aria-label="返回">${icon('back')}</a><h1>新增${where}</h1>
       <button class="btn btn--text btn--sm" type="button" data-quick-add>直接填份數</button>`);
     document.title = `FitPlanner 新增${where}`;
-    const tabs = [['foods', '代換食材'], ['recipes', '組合餐'], ['products', '我的商品'], ['recent', '最近']];
-    return `${remainLine(date)}<div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
+    const tabs = [['recent', '最近'], ['foods', '代換食材'], ['recipes', '組合餐'], ['products', '我的商品']];
+    ui.addTab ||= recentItems().length ? 'recent' : 'foods'; // 記過東西就先開「最近」
+    return `${remainLine(date, meal)}<div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
         ${canScan ? `<button class="icon-btn" type="button" data-scan="search" aria-label="用相機掃條碼">${icon('barcode')}</button>` : ''}</div>
       <div class="tabbar" role="tablist" aria-label="食品來源">${tabs.map(([id, label]) => `<button type="button" role="tab" id="tab-${id}" aria-controls="add-results" aria-selected="${ui.addTab === id}" tabindex="${ui.addTab === id ? 0 : -1}" data-tab="${id}">${label}</button>`).join('')}</div>
       <div id="add-results" role="tabpanel" aria-labelledby="tab-${ui.addTab}">${addResults()}</div>`;
@@ -1764,7 +1775,7 @@
     const match = (name, cat) => !q || name.includes(q) || (cat && CAT[cat].name.includes(q));
     const from = (label) => (q ? `${label}，` : '');
     const src = {
-      foods: () => FOOD_LIST.filter((f) => match(f.name, f.cat)).map((f) => ({ key: `food:${f.id}`, lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${from('代換食材')}${foodSub(f)}，${CAT[f.cat].short}` })),
+      foods: () => FOOD_LIST.filter((f) => match(f.name, f.cat) && (q || !ui.addCat || f.cat === ui.addCat)).map((f) => ({ key: `food:${f.id}`, lead: `<span class="tile__lead tile__lead--sq" data-cat="${f.cat}">${CAT[f.cat].short.slice(0, 2)}</span>`, title: f.name, sub: `${from('代換食材')}${foodSub(f)}，${CAT[f.cat].short}` })),
       recipes: () => state.recipes.filter((rc) => match(rc.name)).map((rc) => ({ key: `recipe:${rc.id}`, lead: `<span class="tile__lead">${icon('recipe', 22)}</span>`, title: esc(rc.name), sub: `${from('組合餐')}1 人份：${exText(recipeEx(rc))}` })),
       products: () => state.products.filter((p) => match(p.name) || (p.barcode && p.barcode.includes(q))).map((p) => ({ key: `product:${p.id}`, lead: `<span class="tile__lead">${esc(p.name.slice(0, 1))}</span>`, title: esc(p.name), sub: `${from('我的商品')}${productSub(p)}` })),
       recent: () => recentItems().filter(({ src: s }) => match(s.name)).map(({ r, src: s }) => ({ key: `${r.kind}:${r.id}:${r.amount}`, lead: r.kind === 'food' ? `<span class="tile__lead tile__lead--sq" data-cat="${s.cat}">${CAT[s.cat].short.slice(0, 2)}</span>` : r.kind === 'recipe' ? `<span class="tile__lead">${icon('recipe', 22)}</span>` : `<span class="tile__lead">${esc(s.name.slice(0, 1))}</span>`, title: esc(s.name), sub: `上次 ${r.amount} ${esc(s.unit || '人份')}` })),
@@ -1777,7 +1788,9 @@
       return `<div class="state">${icon('search', 40)}<h2>找不到「${esc(q)}」</h2><p>知道幾份就直接填；包裝上有營養標示，可以存成商品，下次直接選。</p>
         <div class="state__acts"><button class="btn" type="button" data-quick-add="${esc(q)}">${icon('add')}直接填份數</button><button class="btn btn--text" type="button" data-new-product>用營養標示新增</button></div></div>`;
     }
-    return `<h2 class="results-head">${q ? `搜尋結果（全部來源，${items.length} 項）` : (ui.addTab === 'recent' ? '最近新增' : '全部')}</h2>
+    const foods = !q && ui.addTab === 'foods';
+    const chips = foods ? `<div class="catbar" role="group" aria-label="篩選類別">${[['', '全部'], ...CATS.map((c) => [c.id, c.short.slice(0, 2)])].map(([id, label]) => `<button class="chip" type="button" data-cat-filter="${id}" aria-pressed="${(ui.addCat || '') === id}">${label}</button>`).join('')}</div>` : '';
+    return `${chips}<h2 class="results-head">${q ? `搜尋結果（全部來源，${items.length} 項）` : ui.addTab === 'recent' ? '最近新增' : foods && ui.addCat ? `${CAT[ui.addCat].name}，${items.length} 項` : '全部'}</h2>
       <ul class="list">${items.map((it) => `<li><button class="tile" type="button" data-pick="${it.key}">${it.lead}<span class="tile__txt"><span class="tile__title">${it.title}</span><span class="tile__sub">${it.sub}</span></span><span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
   };
 
@@ -1810,7 +1823,7 @@
   let lastRoute = '';
   window.addEventListener('hashchange', () => {
     const now = location.hash;
-    if (!now.startsWith('#add')) ui.query = '';
+    if (!now.startsWith('#add')) { ui.query = ''; ui.addTab = null; ui.addCat = null; }
     render(false);
     window.scrollTo(0, 0);
     if (lastRoute && now !== lastRoute) $('#main').focus({ preventScroll: true });
@@ -2629,6 +2642,11 @@
       $$('.tabbar [role="tab"]').forEach((b) => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
       $('#add-results').setAttribute('aria-labelledby', t.id);
       $('#add-results').innerHTML = addResults();
+    }
+    if (d.catFilter !== undefined) {
+      ui.addCat = d.catFilter || null;
+      $('#add-results').innerHTML = addResults();
+      $(`[data-cat-filter="${d.catFilter}"]`)?.focus();
     }
     if (d.pick) { const [kind, id, amount] = d.pick.split(':'); qtySheet(kind, id, amount ? parseFloat(amount) : undefined); }
     if (d.quickAdd !== undefined) quickSheet(d.quickAdd);
