@@ -41,6 +41,18 @@
   --shadow-card: 0 1px 2px oklch(20% 0.02 150 / 0.16), 0 1px 3px 1px oklch(20% 0.02 150 / 0.08);
   --shadow-lift: 0 2px 3px oklch(20% 0.02 150 / 0.18), 0 6px 10px 4px oklch(20% 0.02 150 / 0.10);
   --tracking-display: 0; --display-weight: 500;
+  /* 尺寸：手機瀏海與底部橫條由 env() 帶入；輸入框不可小於 16px，否則 iPhone 點下去會放大整個畫面 */
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nav-h: calc(68px + max(16px, var(--safe-bottom)));
+  --text-input: 1rem; --size-touch: 40px; --size-chip: 32px; --size-ring: 180px; --size-mini: 32px;
+}
+/* 大尺寸手機（iPhone 15 Pro Max 是 430 × 932）：字和按鈕放大一級 */
+@media (min-width: 400px) {
+  :root {
+    --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2.5rem;
+    --text-title: 1rem; --text-lead: 1rem; --text-section: 1.25rem; --text-display-s: 1.5rem; --text-display: 2.5rem;
+    --size-touch: 44px; --size-chip: 36px; --size-ring: 208px; --size-mini: 38px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
