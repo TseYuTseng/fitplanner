@@ -620,7 +620,7 @@
     clearTimeout(snackTimer);
     snackTimer = setTimeout(() => { $('#snackbar').hidden = true; ui.undo = null; }, 5000);
   };
-  const checkpoint = () => { ui.undo = JSON.stringify(state.logs); };
+  const checkpoint = () => { ui.undo = JSON.stringify(state.logs); ui.undoWater = null; };
 
   /* ---------- rings ---------- */
   const R = 82, C = 2 * Math.PI * R, ARC = C * 0.75;
@@ -1052,6 +1052,7 @@
       ${weightChart()}
       ${recent.length ? `<h3 class="sheet__h3">最近紀錄</h3><ul class="wlist">${recent.map((w) => `<li><span>${longDate(w.date).split('，')[0]}</span><b>${w.kg} kg</b></li>`).join('')}</ul>` : ''}
     </form>`);
+    sheet.querySelector('[name="kg"]').select(); // 直接打就蓋掉上次的數字
     updateBmi();
   };
   const updateBmi = () => {
@@ -1862,7 +1863,7 @@
   let sheetReturn = null;
   // titleFocus：只是要按按鈕（改份數）的表單，焦點放標題，手機不會一打開就跳鍵盤
   const openSheet = (html, titleFocus = false) => {
-    sheetReturn = document.activeElement;
+    if (!sheet.open) sheetReturn = document.activeElement; // 從一張卡片換到另一張時，關閉後仍回到最初按的按鈕
     $('#sheet-body').innerHTML = html;
     if (!sheet.open) sheet.showModal();
     const title = sheet.querySelector('#sheet-title');
@@ -1910,7 +1911,13 @@
   });
 
   /* meal picker (FAB) */
-  const mealSheet = () => openSheet(`<h2 id="sheet-title">新增到哪一餐</h2><p class="sheet__sub">今天，${longDate(today()).split('，')[1]}，${esc(planFor(today()).name)}</p>
+  const mealSheet = () => openSheet(`<h2 id="sheet-title">新增紀錄</h2><p class="sheet__sub">今天，${longDate(today()).split('，')[1]}，${esc(planFor(today()).name)}</p>
+    <div class="fastlog" role="group" aria-label="喝水、體重、運動">
+      ${[250, 500].map((ml) => `<button class="fastlog__btn" type="button" data-water-add="${today()}|${ml}">${icon('water', 22)}<span>喝水</span><small>+${ml} ml</small></button>`).join('')}
+      <button class="fastlog__btn" type="button" data-weight-open="${today()}">${icon('scale', 22)}<span>體重</span><small>${weightOn(today()) ? `${weightOn(today()).kg} kg` : '今天未記'}</small></button>
+      <button class="fastlog__btn" type="button" data-workout-new="${today()}">${icon('workout', 22)}<span>運動</span><small>${workoutsOn(today()).length ? `${burnedOn(today())} kcal` : '今天未記'}</small></button>
+    </div>
+    <h3 class="sheet__h3">吃的，選一餐</h3>
     <ul class="list">${slotsFor(today()).map((m) => `<li><a class="tile" href="#add/${m.id}/${today()}">
       <span class="tile__lead">${icon(m.icon, 22)}</span>
       <span class="tile__txt"><span class="tile__title">${m.name}</span><span class="tile__sub">${mealCats(planFor(today()), m.id)}</span></span>
@@ -2772,7 +2779,11 @@
       state.logs = state.logs.filter((l) => l.id !== d.delete);
       save(); closeSheet(); render(); snack('已刪除一筆');
     }
-    if (d.undo !== undefined && ui.undo) { state.logs = JSON.parse(ui.undo); ui.undo = null; save(); $('#snackbar').hidden = true; render(); }
+    if (d.undo !== undefined && ui.undoWater) {
+      const { date, ml } = ui.undoWater;
+      if (ml) state.water[date] = ml; else delete state.water[date];
+      ui.undoWater = null; save(); $('#snackbar').hidden = true; render();
+    } else if (d.undo !== undefined && ui.undo) { state.logs = JSON.parse(ui.undo); ui.undo = null; save(); $('#snackbar').hidden = true; render(); }
     if (d.month) {
       const [y, m] = ui.calMonth.split('-').map(Number);
       const nd = new Date(y, m - 1 + parseInt(d.month, 10), 1);
@@ -2805,10 +2816,12 @@
     if (d.waterOpen) waterSheet(d.waterOpen);
     if (d.waterAdd) {
       const [date, ml] = d.waterAdd.split('|');
+      const fromSheet = sheet.open;
+      ui.undo = null; ui.undoWater = { date, ml: waterOn(date) };
       state.water[date] = waterOn(date) + Number(ml);
-      save(); render();
-      $(`[data-water-add="${d.waterAdd}"]`)?.focus();
-      snack(`喝水 ${state.water[date]} ml`, false);
+      save(); if (fromSheet) closeSheet(); render();
+      if (!fromSheet) $(`[data-water-add="${d.waterAdd}"]`)?.focus();
+      snack(`喝水加 ${ml} ml，今天共 ${state.water[date]} ml`.replace('今天', date === today() ? '今天' : '這天'));
     }
     if (d.waterStep) {
       const inp = t.closest('form').ml;
