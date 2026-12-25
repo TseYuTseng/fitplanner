@@ -1082,7 +1082,8 @@
     { name: '腿', items: [['深蹲', 4, '8～10'], ['羅馬尼亞硬舉', 3, '8～10'], ['腿推', 3, '10～12'], ['腿後勾', 3, '10～12'], ['提踵', 3, '12～15']] },
   ];
   // 「加動作」清單：部位 → 自由重量、滑輪、器械、徒手。名稱和範本一致，紀錄才會接在一起
-  const EQUIP = ['自由重量', '滑輪', '器械', '徒手'];
+  const EQUIP = ['自由重量', '滑輪', '器械', '徒手', '壺鈴', '彈力帶', '其他'];
+  const MUSCLES = ['胸部', '背闊肌', '中背', '下背', '肩部', '斜方肌', '頸部', '二頭', '三頭', '前臂', '股四頭', '腿後側', '臀部', '小腿', '大腿內側', '臀外側', '腹部'];
   const COMMON_MOVES = [
     ['胸', '臥推 上斜臥推 下斜臥推 啞鈴臥推 上斜啞鈴臥推 飛鳥', '繩索夾胸', '機械推胸 蝴蝶機夾胸 史密斯臥推', '伏地挺身 雙槓撐體'],
     ['背', '硬舉 槓鈴划船 啞鈴划船 單臂啞鈴划船 T槓划船', '滑輪下拉 反手滑輪下拉 坐姿划船 直臂下拉 臉拉', '機械下拉 機械划船 輔助引體向上', '引體向上 反手引體向上 背部伸展'],
@@ -1095,12 +1096,21 @@
   ];
   // 記法：空白是重量和次數，sec 記秒數，min 記分鐘
   const SEC_MOVES = '棒式 側棒式 戰繩 波比跳 登山者 開合跳 高抬腿 深蹲跳 衝刺跑'.split(' ');
-  const CATALOG = new Map(COMMON_MOVES.flatMap(([g, ...eq]) => eq.flatMap((l, e) => l.split(' ').filter(Boolean).map((n) => [n, { g, e, k: g === '有氧' ? 'min' : SEC_MOVES.includes(n) ? 'sec' : '' }]))));
+  const GROUPS = [...COMMON_MOVES.map(([g]) => g), '爆發', '伸展'];
+  // 名稱 → { g 部位, e 器材, k 記法, c 常見動作, mu 肌群, find 搜尋用的字 }。常見的在前，完整動作庫（moves.js）在後
+  const CATALOG = new Map(COMMON_MOVES.flatMap(([g, ...eq]) => eq.flatMap((l, e) => l.split(' ').filter(Boolean).map((n) => [n, { g, e: n === '壺鈴擺盪' ? 4 : n === '戰繩' ? 6 : e, k: g === '有氧' ? 'min' : SEC_MOVES.includes(n) ? 'sec' : '', c: true, mu: '', en: '' }]))));
+  (window.FP_MOVES || '').split('\n').filter(Boolean).forEach((line) => {
+    const [n, g, e, k, mu, en] = line.split('|'), x = CATALOG.get(n), fw = { d: '啞鈴', b: '槓鈴' }[e[1]] ?? '';
+    if (x) Object.assign(x, { mu: MUSCLES[mu], en, fw }); else CATALOG.set(n, { g: GROUPS[g], e: Number(e[0]), fw, k: { s: 'sec', m: 'min' }[k] ?? '', mu: MUSCLES[mu], en });
+  });
+  CATALOG.forEach((x, n) => { x.find = `${n} ${x.g === '腿臀' ? '腿' : x.g} ${x.mu} ${EQUIP[x.e]} ${x.fw ?? ''} ${x.en}`.toLowerCase(); });
+  // 同一個動作的其他說法，搜尋時換成清單裡的字
+  const MOVE_WORDS = [[/硬拉/g, '硬舉'], [/平板(支[撐撑]|[撐撑]|式)/g, '棒式'], [/臥舉|仰臥推舉/g, '臥推'], [/啞鈴夾胸|飛鳥夾胸/g, '飛鳥'], [/股四頭肌/g, '股四頭'], [/二頭肌/g, '二頭'], [/三頭肌/g, '三頭'], [/俯臥[撐撑]|掌上壓/g, '伏地挺身'], [/引體上升/g, '引體向上'], [/槓鈴深蹲/g, '深蹲'], [/臀橋推/g, '臀推']];
   const MODES = { '': { unit: '下', what: '次數', sets: 3, reps: '10' }, sec: { unit: '秒', what: '秒數', sets: 3, reps: '30' }, min: { unit: '分', what: '分鐘', sets: 1, reps: '20' } };
   // 有氧可以另外填的欄位：名稱、單位、上限、加減一格多少
   const EXTRA = { sp: ['速度', 'km/h', 60, 0.5], inc: ['坡度', '%', 40, 1], lv: ['阻力', '段', 99, 1] };
-  const LEVEL_MOVES = '飛輪 臥式健身車 橢圓機 划船機 登階機'.split(' ');
-  const extrasOf = (m) => { const n = moveName(m); return n === '跳繩' ? [] : LEVEL_MOVES.includes(n) ? ['lv'] : n === '跑步機' || n === '坡度快走' ? ['sp', 'inc'] : ['sp']; };
+  const LEVEL_MOVES = '飛輪 臥式健身車 橢圓機 划船機 登階機 階梯機 風扇車'.split(' ');
+  const extrasOf = (m) => { const n = moveName(m); return n === '跳繩' || /泳|踢水|水|空拳|負重|越野|健行/.test(n) ? [] : LEVEL_MOVES.includes(n) ? ['lv'] : n === '跑步機' || n === '坡度快走' ? ['sp', 'inc'] : ['sp']; };
   const cardioText = (x) => Object.keys(EXTRA).filter((k) => x[k]).map((k) => (k === 'sp' ? `${x.sp} km/h` : `${EXTRA[k][0]} ${x[k]}${k === 'inc' ? '%' : ' 段'}`)).join('，');
   const moveMode = (id) => state.moves.find((m) => m.id === id)?.k ?? '';
   const modeOfName = (name, k = '') => { const m = state.moves.find((x) => x.name === name); return m ? m.k ?? '' : CATALOG.get(name)?.k ?? k; };
@@ -1651,18 +1661,42 @@
   const routineDraft = () => JSON.stringify([ui.rt.name, ui.rt.items.map((i) => [i.name, String(i.sets), i.reps, i.kg ?? null])]);
   // 選動作的清單，課表（可選好幾個）和訓練中（選一個）共用。ui.pick：{ for, g 部位, e 器材, k 自己打的動作怎麼記 }
   const pickState = (nm) => (ui.pick.for === 'train' ? (state.training.items.some((i) => moveName(i.m) === nm) ? 'old' : '') : ui.rtNew.has(nm) ? 'new' : ui.rt.items.some((i) => i.name === nm) ? 'old' : '');
-  const pickBar = (label, key, opts) => `<div class="pickbar" role="group" aria-label="${label}"><span class="pickbar__t">${label}</span>${opts.map(([v, t]) => `<button class="chip" type="button" data-pick-${key}="${v}" aria-pressed="${String(ui.pick[key]) === String(v)}">${t}</button>`).join('')}</div>`;
-  const pickChips = (q = '') => {
-    const P = ui.pick, mine = state.moves.map((m) => m.name), info = (n) => CATALOG.get(n);
-    // 有打字就搜尋全部；沒打字才看部位和器材
-    const hit = (n) => (q ? n.includes(q) || q.includes(n) : (!P.g || info(n)?.g === P.g) && (P.e === '' || info(n)?.e === Number(P.e)));
-    const added = P.for === 'train' ? [] : [...ui.rtNew].filter((n) => !mine.includes(n) && !info(n));
-    const groups = [['之前用過', [...added, ...mine]], ...COMMON_MOVES.map(([g]) => [g, [...CATALOG.keys()].filter((n) => info(n).g === g && !mine.includes(n))])].map(([g, l]) => [g, l.filter(hit)]).filter(([, l]) => l.length);
-    const chips = groups.map(([g, l]) => `<h3 class="sheet__h3">${g}</h3><div class="chips">${l.map((n) => { const p = pickState(n); return `<button class="chip" type="button" data-pick-move="${esc(n)}" aria-pressed="${!!p}" ${p === 'old' ? 'disabled' : ''}>${p ? icon('check') : ''}${esc(n)}</button>`; }).join('')}</div>`).join('');
-    if (!q) return `${pickBar('部位', 'g', [['', '全部'], ...COMMON_MOVES.map(([g]) => [g, g])])}${pickBar('器材', 'e', [['', '全部'], ...EQUIP.map((t, i) => [i, t])])}${chips || '<p class="list-note list-note--flush">這個部位沒有這種器材的動作，換一個條件看看，或自己打名稱。</p>'}`;
-    return chips + (mine.includes(q) || info(q) ? '' : `<h3 class="sheet__h3">新增「${esc(q)}」，要記什麼？</h3><fieldset class="seg" aria-label="要記什麼">${[['', '重量和次數'], ['sec', '秒數'], ['min', '分鐘']].map(([v, t]) => `<label><input type="radio" name="rtk" value="${v}" ${P.k === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`);
+  const pickBar = (label, key, opts) => `<div class="pickbar pickbar--${key}" role="group" aria-label="${label}"><span class="pickbar__t">${label}</span>${opts.map(([v, t]) => `<button class="chip" type="button" data-pick-${key}="${v}" aria-pressed="${String(ui.pick[key]) === String(v)}">${t}</button>`).join('')}</div>`;
+  const moveWords = (q) => MOVE_WORDS.reduce((a, [from, to]) => a.replace(from, to), q);
+  // 按「加入」時：打的是清單裡的動作（或它的別名）就用那個；像「啞鈴 胸」這種條件不拿來當名稱
+  const typedMove = (form) => {
+    const q = form.rtq.value.trim(), known = (n) => state.moves.some((m) => m.name === n) || CATALOG.has(n);
+    const name = known(q) ? q : known(moveWords(q)) ? moveWords(q) : q;
+    const say = (msg) => { form.querySelector('[data-help]').textContent = msg; form.rtq.focus(); return null; };
+    if (!name) return say('請先打動作名稱，或點下面的動作。');
+    if (!known(name) && /\s/.test(name) && form.querySelector('[data-pick-move]')) return say('請點下面的動作加入。');
+    return name;
   };
-  const pickInput = (ok) => `<div class="slot-add"><label class="field"><span>找動作，或自己打</span><input name="rtq" type="text" autocomplete="off" maxlength="20" enterkeyhint="done" placeholder="例如：臥推"></label><button class="btn btn--tonal" type="submit">${ok}</button></div>
+  const PICK_MAX = 80; // 搜尋一次最多列幾個
+  const pickChips = (q = '') => {
+    const P = ui.pick, mine = state.moves.map((m) => m.name), info = (n) => CATALOG.get(n), known = [...CATALOG.keys()].filter((n) => !mine.includes(n));
+    const added = P.for === 'train' ? [] : [...ui.rtNew].filter((n) => !mine.includes(n) && !info(n));
+    const block = ([g, l]) => (l.length ? `<h3 class="sheet__h3">${g}</h3><div class="chips">${l.map((n) => { const p = pickState(n); return `<button class="chip" type="button" data-pick-move="${esc(n)}" aria-pressed="${!!p}" ${p === 'old' ? 'disabled' : ''}>${p ? icon('check') : ''}${esc(n)}</button>`; }).join('')}</div>` : '');
+    if (q) { // 有打字就搜尋全部：每個詞都要符合，名稱、部位、肌群、器材、英文都算
+      const words = moveWords(q).toLowerCase().split(/\s+/).filter(Boolean), all = words.join('');
+      const hit = (n) => words.every((w) => (info(n)?.find ?? n.toLowerCase()).includes(w)) || (n.length > 1 && (!info(n) || info(n).c) && all.includes(n.toLowerCase()));
+      const score = (n) => (n === all ? 0 : words.every((w) => n.toLowerCase().includes(w)) ? 1 : 2);
+      const sort = (l) => l.filter(hit).sort((a, b) => score(a) - score(b));
+      const more = sort(known.filter((n) => !info(n).c)), over = more.length - PICK_MAX;
+      return [['之前用過', sort([...added, ...mine])], ['常見動作', sort(known.filter((n) => info(n).c))], ['更多動作', more.slice(0, PICK_MAX)]].map(block).join('')
+        + (over > 0 ? `<p class="list-note list-note--flush">還有 ${over} 個，多打幾個字會更準，例如「啞鈴 胸」。</p>` : '')
+        + (mine.includes(q) || info(q) ? '' : `<h3 class="sheet__h3">新增「${esc(q)}」，要記什麼？</h3><fieldset class="seg" aria-label="要記什麼">${[['', '重量和次數'], ['sec', '秒數'], ['min', '分鐘']].map(([v, t]) => `<label><input type="radio" name="rtk" value="${v}" ${P.k === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`);
+    }
+    const on = P.g || P.e !== '', fit = (n) => (!P.g || info(n)?.g === P.g) && (P.e === '' || info(n)?.e === Number(P.e));
+    const list = known.filter(fit), more = on ? list.filter((n) => !info(n).c) : [];
+    // 選了部位就照肌群分，只選器材就照部位分
+    const key = P.g && !['有氧', '間歇'].includes(P.g) ? 'mu' : 'g', heads = [...new Set(more.map((n) => info(n)[key]))];
+    const common = GROUPS.map((g) => [on ? `常見${P.g ? '動作' : `的${g}`}` : g, list.filter((n) => info(n).c && info(n).g === g)]);
+    const body = [['之前用過', [...added, ...mine].filter(fit)], ...common, ...heads.map((h) => [heads.length === 1 ? '更多動作' : ['爆發', '伸展'].includes(P.g) ? h : `更多${h}`, more.filter((n) => info(n)[key] === h)])].map(block).join('');
+    return `${pickBar('部位', 'g', [['', '全部'], ...GROUPS.map((g) => [g, g])])}${pickBar('器材', 'e', [['', '全部'], ...EQUIP.map((t, i) => [i, t])])}
+      <p class="list-note list-note--flush">${on ? (list.length + mine.filter(fit).length ? `共 ${list.length + mine.filter(fit).length} 個動作` : '這個部位沒有這種器材的動作，換一個條件看看，或自己打名稱。') : `這裡先列常見的。選部位、器材，或直接搜尋，可以找到全部 ${CATALOG.size} 個動作。`}</p>${body}`;
+  };
+  const pickInput = (ok) => `<div class="slot-add"><label class="field"><span>找動作，或自己打</span><input name="rtq" type="text" autocomplete="off" maxlength="20" enterkeyhint="done" placeholder="例如：啞鈴 胸"></label><button class="btn btn--tonal" type="submit">${ok}</button></div>
       <p class="form-help" aria-live="polite" data-help></p>
       <div id="rt-chips">${pickChips()}</div>`;
   const pickCount = () => (ui.rtNew.size ? `已加 ${ui.rtNew.size} 個` : '還沒加');
@@ -1844,16 +1878,16 @@
     const help = form.querySelector('[data-help]');
     if (form.dataset.routine !== undefined) await saveRoutine(form);
     if (form.dataset.rtPickForm !== undefined) {
-      const name = form.rtq.value.trim();
-      if (!name) { help.textContent = '請先打動作名稱，或點下面的動作。'; form.rtq.focus(); return; }
+      const name = typedMove(form);
+      if (!name) return;
       if (pickState(name)) { help.textContent = `「${name}」已經在這張課表裡。`; return; }
       addPicked(name, ui.pick.k); ui.pick.k = ''; form.rtq.value = ''; redrawPick(''); help.textContent = `已加入「${name}」。`;
     }
     if (form.dataset.session !== undefined) saveSession(form);
     if (form.dataset.finish !== undefined) finishTraining(form);
     if (form.dataset.move) {
-      const name = form.rtq.value.trim();
-      if (!name) { help.textContent = '請先打動作名稱，或點下面的動作。'; form.rtq.focus(); return; }
+      const name = typedMove(form);
+      if (!name) return;
       applyMove(form, moveId(name, ui.pick.k));
     }
     if (form.dataset.interval) startInterval(form);

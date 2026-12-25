@@ -531,6 +531,8 @@ form[data-plan] .sheet__actions, form[data-product] .sheet__actions, form[data-r
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); }
 #sheet-title:focus { outline: none; } /* 標題只是讓報讀軟體從這裡開始，不能操作 */
 .pickbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2xs); margin-top: var(--space-sm); }
+.pickbar--g { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pickbar--e { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pickbar__t { grid-column: 1 / -1; font-size: var(--text-xs); color: var(--color-ink-2); }
 .pickbar .chip { justify-content: center; min-height: 40px; padding: 0; }
 .pickbar .chip::after { inset: -2px 0; }

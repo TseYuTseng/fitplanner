@@ -1,12 +1,13 @@
 // FitPlanner Service Worker：快取介面檔案，斷網也能打開。
 // 資料本來就存在 localStorage，不經過這裡。
 // 改了 HTML、CSS、JS 之後，把 VERSION 加一，舊快取會在下次開啟時清掉。
-const VERSION = 'fp-v16';
+const VERSION = 'fp-v17';
 const FONTS = 'fp-fonts';
 const SHELL = [
   './',
   './index.html',
   './ont.css',
+  './moves.js',
   './ont.js',
   './tokens.css',
   './boot.js',
