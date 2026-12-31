@@ -923,6 +923,10 @@
       <div class="sheet__actions"><button class="btn" type="submit">儲存</button></div>
     </form>`);
 
+  /* 圖表可以滑動查看：svg 上的 data-tip 放每一點的 [x, y, 日期, 數字, 補充]，手指或滑鼠移到附近就顯示。
+     事件處理在檔案後面的 chart tips */
+  const tipDay = (d) => (d === today() ? '今天' : `${d.slice(0, 4) === today().slice(0, 4) ? '' : `${Number(d.slice(0, 4))} 年 `}${longDate(d).split('，')[0]}`);
+  const tipAttr = (pts, bottom) => `data-tip="${esc(JSON.stringify(pts.map(([x, y, ...t]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, ...t])))}" data-tip-b="${bottom}" tabindex="0"`;
   // 最近 30 筆的折線圖。series: [{ date, v }]；targets: 要畫的目標線 [{ v, label }]
   const lineChart = (series, { name, unit = '', fmtV = String, axis = fmtV, targets = [], pad = 0.5, step = 1 }) => {
     const ws = series.slice(-30);
@@ -937,7 +941,7 @@
     const pts = ws.map((w) => `${x(w.date).toFixed(1)},${y(w.v).toFixed(1)}`).join(' ');
     const first = ws[0], last = ws.at(-1), u = unit ? ` ${unit}` : '';
     return `<figure class="wchart">
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${name}趨勢：${shortDate(first.date)} ${fmtV(first.v)}${u}，到 ${shortDate(last.date)} ${fmtV(last.v)}${u}${targets.map((t) => `，${t.label}`).join('')}">
+      <svg viewBox="0 0 ${W} ${H}" ${tipAttr(ws.map((w) => [x(w.date), y(w.v), tipDay(w.date), `${fmtV(w.v)}${u}`]), H - B)} role="img" aria-label="${name}趨勢：${shortDate(first.date)} ${fmtV(first.v)}${u}，到 ${shortDate(last.date)} ${fmtV(last.v)}${u}${targets.map((t) => `，${t.label}`).join('')}">
         <line class="wchart__grid" x1="${L}" x2="${W}" y1="${y(hi)}" y2="${y(hi)}"/><line class="wchart__grid" x1="${L}" x2="${W}" y1="${y(lo)}" y2="${y(lo)}"/>
         <text class="wchart__lab" x="${L - 6}" y="${y(hi) + 4}" text-anchor="end">${axis(hi)}</text><text class="wchart__lab" x="${L - 6}" y="${y(lo) + 4}" text-anchor="end">${axis(lo)}</text>
         ${targets.map((t) => `<line class="wchart__target" x1="${L}" x2="${W}" y1="${y(t.v)}" y2="${y(t.v)}"/><text class="wchart__lab" x="${W}" y="${y(t.v) - 4}" text-anchor="end">${t.label}</text>`).join('')}
@@ -1773,7 +1777,7 @@
     const ticks = ticksOf(Math.min(...pts.map((p) => p.v)), Math.max(...pts.map((p) => p.v)), 4), lo = ticks[0], hi = ticks.at(-1), z = pts.at(-1), t0 = parse(pts[0].date), span = parse(z.date) - t0 || 1;
     const y = (v) => ST + ((hi - v) / (hi - lo)) * (SH - ST - SB), x = (p) => SL + 14 + ((parse(p.date) - t0) / span) * (SW - SL - 36);
     const mid = pts.slice(1, -1).find((p) => { const c = x(p); return c - x(pts[0]) > 90 && x(z) - c > 90; });
-    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" role="img" aria-label="${name}，${shortDate(pts[0].date)} ${r1(pts[0].v)} ${unit}，到 ${shortDate(z.date)} ${r1(z.v)} ${unit}">${statGrid(ticks, y)}
+    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" ${tipAttr(pts.map((p) => [x(p), y(p.v), tipDay(p.date), `${r1(p.v)} ${unit}`]), SH - SB)} role="img" aria-label="${name}，${shortDate(pts[0].date)} ${r1(pts[0].v)} ${unit}，到 ${shortDate(z.date)} ${r1(z.v)} ${unit}">${statGrid(ticks, y)}
       <polyline class="wchart__line" points="${pts.map((p) => `${x(p).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}"/>${pts.map((p) => `<circle class="wchart__dot" cx="${x(p).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${pts.length > 12 && p !== z ? 3 : 5}"/>`).join('')}
       <text class="stat__val" x="${x(z)}" y="${y(z.v) - 11}" text-anchor="middle">${r1(z.v)}</text>${[pts[0], mid, z].filter(Boolean).map((p) => `<text class="wchart__lab" x="${x(p)}" y="${SH - 6}" text-anchor="middle">${shortDate(p.date)}</text>`).join('')}</svg>`;
   };
@@ -1783,7 +1787,7 @@
     const best = pts.reduce((a, p) => (p.v > a.v ? p : a)), at = (p) => pts.indexOf(p);
     // 最高的那根和最後一根標數字；兩根相鄰又差不多高會疊在一起，就只標最後一根
     const show = [z, ...(best !== z && (at(z) - at(best) > 1 || y(z.v) - y(best.v) > 14) ? [best] : [])];
-    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" role="img" aria-label="每次的${name}：${pts.map((p) => `${shortDate(p.date)} ${bigNum(p.v)} ${unit}`).join('，')}">${statGrid(ticks, y, bigNum)}
+    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" ${tipAttr(pts.map((p, i) => [SL + w * (i + 0.5), y(p.v), tipDay(p.date), `${bigNum(p.v)} ${unit}`]), SH - SB)} role="img" aria-label="每次的${name}：${pts.map((p) => `${shortDate(p.date)} ${bigNum(p.v)} ${unit}`).join('，')}">${statGrid(ticks, y, bigNum)}
       ${pts.map((p, i) => { const c = SL + w * (i + 0.5); return `${statCol(c - 11, 22, y(p.v), y(0))}${show.includes(p) ? `<text class="stat__val" x="${c}" y="${y(p.v) - 7}" text-anchor="middle">${bigNum(p.v)}</text>` : ''}<text class="wchart__lab" x="${c}" y="${SH - 6}" text-anchor="middle">${shortDate(p.date)}</text>`; }).join('')}</svg>`;
   };
   const statCard = (title, big, sub, body = '') => `<section class="stat"><h2>${title}</h2>${big ? `<p class="stat__big">${big}</p>` : ''}${sub ? `<p class="stat__sub">${sub}</p>` : ''}${body}</section>`;
@@ -1862,7 +1866,7 @@
       const top = Math.max(0.5, ...had), low = Math.min(-0.5, ...had), step = top - low > 6 ? 2 : top - low > 3 ? 1 : 0.5, hi = Math.ceil(top / step) * step, lo = Math.min(-1, Math.floor(low / step) * step);
       const PH = 150, y = (v) => 14 + ((hi - v) / (hi - lo)) * (PH - 14 - SB), w = (SW - SL) / 7, ticks = Array.from({ length: Math.round((hi - lo) / step) + 1 }, (_, i) => lo + i * step), sg = (v) => (v > 0 ? `+${v}` : String(v).replace('-', '−'));
       const from = (i) => { const d = parse(today()); d.setDate(d.getDate() - (6 - i) * 7 - 6); return `${d.getMonth() + 1}/${d.getDate()}`; }; // 那一段的第一天
-      const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${PH}" role="img" aria-label="近 7 週，每週和前一週比的百分比：${p.map((v, i) => `${from(i)} 起 ${v == null ? '沒有資料' : `${sg(r1(v))}%`}`).join('，')}">${ticks.map((v) => `${v ? `<line class="wchart__grid" x1="${SL}" x2="${SW}" y1="${y(v)}" y2="${y(v)}"/>` : ''}<text class="wchart__lab" x="${SL - 6}" y="${y(v) + 4}" text-anchor="end">${sg(v)}</text>`).join('')}
+      const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${PH}" ${tipAttr(p.map((v, i) => [SL + w * (i + 0.5), y(v ?? 0), `${from(i)} 起那週`, v == null ? '沒有資料' : `${sg(r1(v))}%`, ...(v == null ? [] : [`平均 ${r1(W[6 - i])} kg`])]), PH - SB)} role="img" aria-label="近 7 週，每週和前一週比的百分比：${p.map((v, i) => `${from(i)} 起 ${v == null ? '沒有資料' : `${sg(r1(v))}%`}`).join('，')}">${ticks.map((v) => `${v ? `<line class="wchart__grid" x1="${SL}" x2="${SW}" y1="${y(v)}" y2="${y(v)}"/>` : ''}<text class="wchart__lab" x="${SL - 6}" y="${y(v) + 4}" text-anchor="end">${sg(v)}</text>`).join('')}
         ${p.map((v, i) => { const c = SL + w * (i + 0.5); return `${v == null ? '' : `<rect class="stat__bar" x="${c - 11}" y="${Math.min(y(0), y(v))}" width="22" height="${Math.max(1, Math.abs(y(v) - y(0)))}" rx="2"/>`}${i % 2 ? '' : `<text class="wchart__lab" x="${c}" y="${PH - 6}" text-anchor="middle">${from(i)}</text>`}`; }).join('')}<line class="stat__zero" x1="${SL}" x2="${SW}" y1="${y(0)}" y2="${y(0)}"/></svg>`;
       const gain = state.body.target && state.body.target > W[0];
       rateCard = statCard('每週體重變化', flat ? '幾乎沒變' : `每週${rate < 0 ? '少' : '多'} ${Math.abs(rate).toFixed(1)}<small> %</small>`, flat ? `近 ${k} 週平均` : `近 ${k} 週平均，大約每週 ${kg < 0.1 ? kg.toFixed(2) : r1(kg)} kg`,
@@ -2023,7 +2027,7 @@
     const cat = CATS.map((c) => { const e = meanOf(full.map((x) => x.e[c.id])), g = meanOf(full.map((x) => x.g[c.id])); return { ...c, e, g, low: full.filter((x) => x.e[c.id] < x.g[c.id] - 0.01).length }; });
     const short = cat.filter((c) => c.g && c.e < c.g - 0.01).sort((a, b) => a.e / a.g - b.e / b.g), worst = short[0], open = tr.cat ?? worst?.id, SC = 1.6;
     const sub = (c) => { const m = Math.max(...slots.flatMap((x) => [x.g[c.id], x.e?.[c.id] ?? 0])) || 1, h = 64, yy = (v) => 8 + (1 - v / m) * (h - 8), sw = 334 / slots.length;
-      return `<svg class="stat__svg tsub" viewBox="0 0 334 86" role="img" aria-label="${c.name}：${slots.map((x) => `${week ? longDate(x.date) : `${mdOf(x.date)} 起`} ${x.e ? `${r1(x.e[c.id])} 份` : '沒記'}`).join('，')}"><line class="wchart__grid" x1="0" x2="334" y1="${h}" y2="${h}"/>${slots.map((x, i) => { const cx = sw * (i + 0.5); return `${x.e?.[c.id] ? statCol(cx - 9, 18, yy(x.e[c.id]), h, `tcat tcat--${c.id} ${x.part ? 'tcat--part' : ''}`) : ''}${x.g[c.id] ? `<line class="tgoal" x1="${cx - 14}" x2="${cx + 14}" y1="${yy(x.g[c.id])}" y2="${yy(x.g[c.id])}"/>` : ''}<text class="wchart__lab" x="${cx}" y="82" text-anchor="middle">${x.lab}${x.e ? '' : ' 沒記'}</text>`; }).join('')}</svg>`; };
+      return `<svg class="stat__svg tsub" viewBox="0 0 334 86" ${tipAttr(slots.map((x, i) => [sw * (i + 0.5), yy(x.e?.[c.id] ?? 0), week ? tipDay(x.date) : `${mdOf(x.date)} 起那週`, x.e ? `${r1(x.e[c.id])} 份` : '沒記', ...(x.g[c.id] ? [`目標 ${r1(x.g[c.id])} 份`] : [])]), h)} role="img" aria-label="${c.name}：${slots.map((x) => `${week ? longDate(x.date) : `${mdOf(x.date)} 起`} ${x.e ? `${r1(x.e[c.id])} 份` : '沒記'}`).join('，')}"><line class="wchart__grid" x1="0" x2="334" y1="${h}" y2="${h}"/>${slots.map((x, i) => { const cx = sw * (i + 0.5); return `${x.e?.[c.id] ? statCol(cx - 9, 18, yy(x.e[c.id]), h, `tcat tcat--${c.id} ${x.part ? 'tcat--part' : ''}`) : ''}${x.g[c.id] ? `<line class="tgoal" x1="${cx - 14}" x2="${cx + 14}" y1="${yy(x.g[c.id])}" y2="${yy(x.g[c.id])}"/>` : ''}<text class="wchart__lab" x="${cx}" y="82" text-anchor="middle">${x.lab}${x.e ? '' : ' 沒記'}</text>`; }).join('')}</svg>`; };
     const catCard = statCard('六大類平均', worst ? `最不夠：${worst.name}` : '六大類都吃到目標', worst ? `${full.length} 天裡有 ${worst.low} 天沒吃到目標` : `${full.length} 天平均`,
       `<ul class="tcats">${cat.map((c) => { const on = c.id === open; return `<li><button type="button" data-tr-cat="${c.id}" aria-expanded="${on}"><span>${c.name}</span><span class="tcats__v"><b>${r1(c.e)}</b>${c.g ? ` / ${r1(c.g)} 份` : ' 份，沒有目標'}</span>${icon(on ? 'up' : 'down', 20)}</button><span class="tmeter" aria-hidden="true"><i class="tcat--${c.id}" style="--w: ${c.g ? Math.min(c.e / c.g, SC) / SC : c.e ? 1 : 0}"></i>${c.g ? `<em style="--x: ${1 / SC}"></em>` : ''}</span>${on ? sub(c) : ''}</li>`; }).join('')}</ul>${trKey([['k-goal k-goal--v', '直線是目標，超過就是吃多了']])}`);
     return range + dayCard + catCard;
@@ -2044,7 +2048,7 @@
     const setKey = trKey([['k-bar', '主要練，1 組算 1 組'], ['k-part', '幫忙出力，1 組算半組']]), left = needPart().length;
     const partCard = statCard('每週各部位組數', done.length ? `最少：${least.length === names.length ? '都一樣' : least.map((x) => x.p).join('、')}` : `本週 ${all.filter((x) => !x.w && names.some((p) => inPart(p, x.mu))).reduce((a, x) => a + x.sets.length, 0)}<small> 組</small>`,
       done.length ? `${base ? '這' : '前'} ${done.length} 週平均每週 ${lowest} 組${base ? '' : '，本週還沒過完，不算進平均'}` : '過完一整週，才會算平均。',
-      `<ul class="tparts">${parts.map((x) => `<li><span><b>${x.p}</b>${x.avg == null ? '' : `<small>平均 ${r1(x.avg)} 組</small>`}</span><svg viewBox="0 0 ${PW} 58" role="img" aria-label="${x.p}每週的組數：${x.v.map((v, i) => `${ws[i] ? `${startOf(ws[i])} 起` : '本週'} ${r1(tot(v))}`).join('、')}"><line class="wchart__grid" x1="0" x2="${PW}" y1="57" y2="57"/>${x.v.map(bar).join('')}</svg><span class="tparts__v"><b>${r1(tot(x.v[7]))}</b> 組</span></li>`).join('')}
+      `<ul class="tparts">${parts.map((x) => `<li><span><b>${x.p}</b>${x.avg == null ? '' : `<small>平均 ${r1(x.avg)} 組</small>`}</span><svg viewBox="0 0 ${PW} 58" ${tipAttr(x.v.map((v, i) => [ps * i + 13, 57 - hh(tot(v)), ws[i] ? `${startOf(ws[i])}～${endOf(ws[i])}` : '本週', `${r1(tot(v))} 組`, ...(v[1] ? [`主要 ${r1(v[0])}，幫忙 ${r1(v[1])}`] : [])]), 57)} role="img" aria-label="${x.p}每週的組數：${x.v.map((v, i) => `${ws[i] ? `${startOf(ws[i])} 起` : '本週'} ${r1(tot(v))}`).join('、')}"><line class="wchart__grid" x1="0" x2="${PW}" y1="57" y2="57"/>${x.v.map(bar).join('')}</svg><span class="tparts__v"><b>${r1(tot(x.v[7]))}</b> 組</span></li>`).join('')}
         <li class="tparts__ax" aria-hidden="true"><span></span><span class="tparts__wk"><i>${startOf(base + 7)}</i><i>${startOf(base + 4)}</i><i>${last}</i></span><span class="tparts__v">${last}</span></li></ul>${setKey}${statRef('參考：有研究建議每個部位每週至少 10 組，請對照深色的組數。每個人不同，不是及格線。')}`) // Schoenfeld 等人 2016，doi:10.1080/02640414.2016.1210197
       + (left ? `<ul class="irows tfix"><li><button class="irow irow--add mfix" type="button" data-part-open>${icon('info', 20)}<span class="irow__txt"><span class="irow__name">${left} 個動作還沒選部位</span><span class="irow__sub">選好才會算進來</span></span>${icon('right', 20)}</button></li></ul>` : '');
 
@@ -2066,12 +2070,12 @@
     const showT = tgt && Math.max(hi, tgt) - Math.min(lo, tgt) <= Math.max(6, (hi - lo) * 2.5); // 目標太遠就不畫，不然線會被壓扁
     const ticks = ticksOf(showT ? Math.min(lo, tgt) : lo, showT ? Math.max(hi, tgt) : hi, 4), H = 214, b = ticks[0], u = ticks.at(-1), x = (k) => SL + 8 + ((k0 + len - 1 - k) / (len - 1)) * (SW - SL - 18), y = (v) => 14 + ((u - v) / (u - b)) * (H - 14 - SB);
     const runs = pts.reduce((l, p) => { if (p.t == null) l.push([]); else l.at(-1).push(p); return l; }, [[]]).filter((l) => l.length > 1), third = Math.round((len - 1) / 3);
-    const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" role="img" aria-label="${name} 7 天平均，${mdOf(agoIso(a.k))} ${r1(a.t)} ${say}，到 ${mdOf(agoIso(z.k))} ${r1(z.t)} ${say}${showT ? `，目標 ${tgt} ${say}` : ''}">${statGrid(ticks, y)}
+    const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" ${tipAttr(dots.map((p) => [x(p.k), y(p.v), tipDay(agoIso(p.k)), `${r1(p.v)}${gap}${unit}`, `7 天平均 ${r1(p.t)}${gap}${unit}`]), H - SB)} role="img" aria-label="${name} 7 天平均，${mdOf(agoIso(a.k))} ${r1(a.t)} ${say}，到 ${mdOf(agoIso(z.k))} ${r1(z.t)} ${say}${showT ? `，目標 ${tgt} ${say}` : ''}">${statGrid(ticks, y)}
       ${showT ? `<line class="tgoal tgoal--dash" x1="${SL}" x2="${SW}" y1="${y(tgt)}" y2="${y(tgt)}"/>` : ''}${dots.map((p) => `<circle class="tdot" cx="${x(p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${len > 28 ? 3 : 4}"/>`).join('')}
       ${runs.map((l) => `<polyline class="tline" points="${l.map((p) => `${x(p.k).toFixed(1)},${y(p.t).toFixed(1)}`).join(' ')}"/>`).join('')}<circle class="tend" cx="${x(z.k)}" cy="${y(z.t)}" r="5"/>
       ${showT ? `<text class="wchart__lab" x="${SW}" y="${y(tgt) - 7}" text-anchor="end">目標 ${tgt} ${unit}</text>` : ''}${[len - 1, len - 1 - third, third, 0].map((k, i) => `<text class="wchart__lab" x="${x(k0 + k)}" y="${H - 6}" text-anchor="${['start', 'middle', 'middle', 'end'][i]}">${k0 + k ? mdOf(agoIso(k0 + k)) : '今天'}</text>`).join('')}</svg>`;
     const t = than(z.t, a.t, diff), seen = `${lastDot.k ? `${mdOf(agoIso(lastDot.k))} ` : '今天'}量到 ${r1(lastDot.v)}${gap}${unit}`;
-    return statCard(`${name}趨勢`, `${r1(z.t)}<small> ${unit}</small>`, a === z || dots.length < 2 ? `${seen}，量兩天以上才能比較` : `${t === '一樣' ? `和 ${mdOf(agoIso(a.k))} 一樣` : `比 ${mdOf(agoIso(a.k))} ${t}`}，${seen}`, chart + trKey([['k-line', '7 天平均'], ['k-dot', '每天量的']]));
+    return statCard(`${name}趨勢`, `${r1(z.t)}<small> ${unit}</small>`, a === z || dots.length < 2 ? `${seen}，量兩天以上才能比較` : `${t === '一樣' ? `和 ${mdOf(agoIso(a.k))} 一樣` : `比 ${mdOf(agoIso(a.k))} ${t}`}，${seen}`, chart + trKey([['k-line', '7 天平均'], ['k-dot', '每天量的']]) + `<p class="stat__hint">手指在圖上滑動，可以看每天的數字</p>`);
   };
   const trWeight = () => {
     const kgs = new Map(state.weights.filter((w) => w.date <= today()).map((w) => [daysAgo(w.date), w.kg])), addKg = `<button class="btn btn--tonal" type="button" data-weight-open>${icon('add', 20)}記體重</button>`;
@@ -2094,7 +2098,7 @@
     if (s < 1) return statCard('目標進度', big, head, statRef('再量一週，這裡就會出現每週的變化。'));
     const moved = r1(now - from), way = Math.abs(T - from), prog = way < 0.05 ? 1 : Math.min(1, Math.max(0, ((now - from) * dir) / way)), L = W.map((v) => (v == null ? null : leftOf(v))).reverse();
     const ticks = ticksOf(0, Math.max(1, ...L.filter((v) => v != null)), 2), H = 190, w = (SW - SL) / 8, y = (v) => ST + (1 - v / ticks.at(-1)) * (H - ST - SB);
-    const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" role="img" aria-label="每週離目標的公斤數：${L.map((v, i) => `${date(7 - i)} 起 ${v == null ? '沒有量' : `${v} 公斤`}`).join('，')}">${statGrid(ticks, y)}
+    const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" ${tipAttr(L.map((v, i) => [SL + w * (i + 0.5), y(v ?? 0), `${date(7 - i)} 起那週`, v == null ? '沒有量' : v ? `還差 ${v} kg` : '到目標了', ...(v == null ? [] : [`平均 ${r1(W[7 - i])} kg`])]), H - SB)} role="img" aria-label="每週離目標的公斤數：${L.map((v, i) => `${date(7 - i)} 起 ${v == null ? '沒有量' : `${v} 公斤`}`).join('，')}">${statGrid(ticks, y)}
       ${L.map((v, i) => { const c = SL + w * (i + 0.5); return `${v ? statCol(c - 11, 22, y(v), y(0)) : ''}${v != null && (i === 7 || i === 7 - s) ? `<text class="stat__val" x="${c}" y="${y(v) - 7}" text-anchor="middle">${v}</text>` : ''}${i % 2 ? '' : `<text class="wchart__lab" x="${c}" y="${H - 6}" text-anchor="middle">${date(7 - i)}</text>`}`; }).join('')}<line class="tgoal" x1="${SL}" x2="${SW}" y1="${y(0)}" y2="${y(0)}"/></svg>`;
     return statCard('目標進度', big, head, `<span class="tmeter tmeter--goal" aria-hidden="true"><i style="--w: ${prog}"></i></span><p class="tgoalrow"><span>${date(s)} 起那週<b>${r1(from)} kg</b></span><span>${moved ? `已經${moved < 0 ? '少' : '多'}了` : '到現在'}<b>${moved ? `${Math.abs(moved)} kg` : '沒變'}</b></span><span>目標<b>${T} kg</b></span></p>`)
       + statCard('每週離目標還有幾公斤', '', '', chart + trKey([['k-bar', '那週平均離目標多少'], ['k-goal', '到達目標']]))
@@ -3934,6 +3938,58 @@
     const tabs = $$('.tabbar [role="tab"]');
     const next = tabs[(tabs.indexOf(tab) + d + tabs.length) % tabs.length];
     next.click(); next.focus();
+  });
+
+  /* ---------- chart tips：滑過或點圖表，顯示那一點的日期和數字 ---------- */
+  const TIP = 'svg[data-tip]';
+  let tipOn = null; // { svg, pts, i }
+  const hideTip = () => { tipOn?.svg.querySelector('.ctip')?.remove(); tipOn = null; };
+  const showTip = (svg, i, say = false) => {
+    if (tipOn?.svg !== svg || !svg.querySelector('.ctip')) { hideTip(); tipOn = { svg, pts: JSON.parse(svg.dataset.tip), i: -1 }; }
+    const pt = tipOn.pts[i];
+    if (!pt || tipOn.i === i) return;
+    tipOn.i = i;
+    svg.querySelector('.ctip')?.remove();
+    const [x, y, ...lines] = pt, W = svg.viewBox.baseVal.width, small = svg.viewBox.baseVal.height < 100;
+    const el = (name, attrs, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', name); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text != null) n.textContent = text; return n; };
+    const g = el('g', { class: 'ctip', 'aria-hidden': 'true' }), box = el('g', {}), h = 16 + lines.length * 17;
+    const texts = lines.map((t, k) => el('text', { class: k === 1 ? 'ctip__v' : 'ctip__t', x: 10, y: 20 + k * 17 }, t));
+    const rect = el('rect', { class: 'ctip__box', width: 1, height: h, rx: 8 });
+    box.append(rect, ...texts);
+    g.append(el('line', { class: 'ctip__line', x1: x, x2: x, y1: small ? 0 : 4, y2: svg.dataset.tipB }), el('circle', { class: 'ctip__dot', cx: x, cy: y, r: 5 }), box);
+    svg.append(g);
+    // 放在線的旁邊，不蓋住那一點；靠右半邊就放左邊。小圖放在圖的上方
+    const w = Math.ceil(Math.max(...texts.map((t) => t.getComputedTextLength()))) + 20, left = Math.min(W - w, Math.max(0, x > W / 2 ? x - w - 10 : x + 10));
+    rect.setAttribute('width', w);
+    box.setAttribute('transform', `translate(${left} ${small ? -h - 4 : -10})`);
+    if (say) { // 用鍵盤選的時候念出來；卡片打開時，外面的內容不會被念，所以放在同一層
+      const host = svg.closest('dialog') || document.body;
+      let live = host.querySelector(':scope > [data-tip-say]');
+      if (!live) { live = document.createElement('p'); live.className = 'visually-hidden'; live.dataset.tipSay = ''; live.setAttribute('aria-live', 'polite'); host.append(live); }
+      live.textContent = lines.join('，');
+    }
+  };
+  const tipAt = (svg, clientX) => {
+    const r = svg.getBoundingClientRect(), x = ((clientX - r.left) / r.width) * svg.viewBox.baseVal.width, pts = tipOn?.svg === svg ? tipOn.pts : JSON.parse(svg.dataset.tip);
+    showTip(svg, pts.reduce((b, p, i) => (Math.abs(p[0] - x) < Math.abs(pts[b][0] - x) ? i : b), 0));
+  };
+  document.addEventListener('pointerdown', (e) => { const svg = e.target.closest?.(TIP); if (svg) tipAt(svg, e.clientX); else hideTip(); });
+  // 觸控時事件會一直送到一開始按的那張圖；上下滑是捲頁，由瀏覽器接手（CSS 的 touch-action）
+  document.addEventListener('pointermove', (e) => {
+    const svg = e.target.closest?.(TIP);
+    if (svg) tipAt(svg, e.clientX);
+    else if (e.pointerType === 'mouse' && tipOn && document.activeElement !== tipOn.svg) hideTip();
+  });
+  document.addEventListener('pointercancel', hideTip); // 變成捲頁了
+  document.addEventListener('focusin', (e) => { if (e.target.matches?.(TIP) && tipOn?.svg !== e.target) showTip(e.target, JSON.parse(e.target.dataset.tip).length - 1, true); });
+  document.addEventListener('focusout', (e) => { if (e.target.matches?.(TIP)) hideTip(); });
+  document.addEventListener('keydown', (e) => {
+    if (!e.target.matches?.(TIP)) return;
+    const n = JSON.parse(e.target.dataset.tip).length, i = tipOn?.svg === e.target ? tipOn.i : n - 1;
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    showTip(e.target, Math.min(n - 1, Math.max(0, to)), true);
   });
 
   /* ---------- long-press drag between meal rows ---------- */

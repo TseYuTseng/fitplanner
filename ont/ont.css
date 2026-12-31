@@ -965,3 +965,15 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .wlist--fat li { align-items: center; }
 .wlist--fat small { font-size: var(--text-xs); color: var(--color-ink-2); }
 .wlist--fat li:last-child { border-bottom: 0; }
+
+/* 圖表滑動查看：左右滑看數字，上下滑照樣捲頁 */
+svg[data-tip] { position: relative; z-index: 1; overflow: visible; touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+svg[data-tip]:focus { outline: none; }
+svg[data-tip]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; border-radius: var(--radius-input); }
+.ctip { pointer-events: none; }
+.ctip__line { stroke: var(--color-ink-2); stroke-width: 1; }
+.ctip__dot { fill: var(--color-ink); stroke: var(--color-paper-2); stroke-width: 2; }
+.ctip__box { fill: var(--color-ink); }
+.ctip__t { fill: var(--color-paper); font: 400 var(--text-xs)/1 var(--font-body); font-variant-numeric: tabular-nums; }
+.ctip__v { fill: var(--color-paper); font: 600 var(--text-sm)/1 var(--font-body); font-variant-numeric: tabular-nums; }
+.stat__hint { margin: var(--space-xs) 0 0; font-size: var(--text-xs); color: var(--color-ink-2); }
