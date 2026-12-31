@@ -956,3 +956,12 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .tcal .is-on button { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-accent-ink); }
 .tcal .is-now button { outline: 2px solid var(--color-ink); outline-offset: 1px; }
 .topbar .chip { margin-right: var(--space-xs); text-decoration: none; }
+
+/* 匯入體重 CSV */
+.wimp { margin-top: var(--space-md); cursor: pointer; }
+.wimp:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.wdiff { display: grid; text-align: right; }
+.wlist--fat { margin-top: var(--space-sm); }
+.wlist--fat li { align-items: center; }
+.wlist--fat small { font-size: var(--text-xs); color: var(--color-ink-2); }
+.wlist--fat li:last-child { border-bottom: 0; }

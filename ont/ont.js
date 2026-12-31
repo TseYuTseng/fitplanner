@@ -138,6 +138,7 @@
   const clonePlans = () => JSON.parse(JSON.stringify(SEED_PLANS)).map((p) => ({ order: [...DEFAULT_ORDER], ...p, demo: true }));
 
   const KEY = 'fitplanner-design-v1';
+  const okFat = (v) => typeof v === 'number' && v >= 3 && v <= 70; // 體脂率 %，超出這個範圍就當填錯
   const THEME_KEY = 'fitplanner-ont-theme';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -222,7 +223,8 @@
     s.notes ||= {}; // "date|meal" 或 "date|day" → { text, photos: [照片編號，圖片在 IndexedDB] }
     s.water ||= {}; // date → ml
     s.waterGoal ??= 2000;
-    s.weights ||= []; // [{ date, kg }]，一天一筆
+    s.weights ||= []; // [{ date, kg, fat? }]，一天一筆；fat 是體脂率 %
+    s.weights.forEach((w) => { if ('fat' in w && !okFat(w.fat)) delete w.fat; });
     s.metrics ||= SEED_METRICS.map((m) => ({ ...m })); // 每日指標的定義
     s.metricVals ||= {}; // "date|metricId" → { v, q?, s? }；時間類存分鐘，s 是手錶的睡眠分數 0–100
     // 之後新增的內建指標補進舊資料，放在它在內建清單裡的前一項後面
@@ -405,6 +407,7 @@
   const latestWeight = () => sortedWeights().at(-1);
   const weightOn = (date) => state.weights.find((w) => w.date === date);
   const bmiOf = (kg) => (state.body.height ? Math.round((kg / (state.body.height / 100) ** 2) * 10) / 10 : null);
+  const wText = (w) => `${w.kg} kg${w.fat != null ? `，${w.fat}%` : ''}`; // 體重和體脂率
   const waterOn = (date) => state.water[date] || 0;
 
   /* ---------- workouts ----------
@@ -545,9 +548,10 @@
     const rows = [...state.logs].sort((a, b) => a.date.localeCompare(b.date)).map((l) => [l.date, planFor(l.date).name, slotName(l.meal), CAT[l.cat]?.name, FAT_LV[l.cat] ? (l.k != null ? '依標示' : lvOf(l.cat, l.lv).name) : '', l.s, Math.round(logKcal(l)), l.src || '']);
     // 每天一列：喝水、體重、每個有紀錄的指標（時間類寫成 時:分）、當天備註
     const mets = state.metrics.filter((m) => metricSeries(m.id).length);
-    const extra = [[], ['日期', '喝水 ml', '體重 kg', ...mets.map((m) => `${m.name}${m.kind === 'time' ? ' 時:分' : m.unit ? ' ' + m.unit : ''}`), ...(mets.some((m) => m.clock) ? ['上床時間', '起床時間'] : []), ...(mets.some((m) => m.score) ? ['睡眠分數'] : []), ...(mets.some((m) => m.quality) ? ['睡眠品質'] : []), '當天備註']];
+    const hasFat = state.weights.some((w) => w.fat != null);
+    const extra = [[], ['日期', '喝水 ml', '體重 kg', ...(hasFat ? ['體脂率 %'] : []), ...mets.map((m) => `${m.name}${m.kind === 'time' ? ' 時:分' : m.unit ? ' ' + m.unit : ''}`), ...(mets.some((m) => m.clock) ? ['上床時間', '起床時間'] : []), ...(mets.some((m) => m.score) ? ['睡眠分數'] : []), ...(mets.some((m) => m.quality) ? ['睡眠品質'] : []), '當天備註']];
     const days = [...new Set([...Object.keys(state.water), ...state.weights.map((w) => w.date), ...Object.keys(state.metricVals).map((k) => k.split('|')[0]), ...Object.keys(state.notes).filter((k) => k.endsWith('|day')).map((k) => k.split('|')[0])])].sort();
-    days.forEach((d) => extra.push([d, state.water[d] || '', weightOn(d)?.kg ?? '',
+    days.forEach((d) => extra.push([d, state.water[d] || '', weightOn(d)?.kg ?? '', ...(hasFat ? [weightOn(d)?.fat ?? ''] : []),
       ...mets.map((m) => { const o = metricOn(d, m.id); return o ? (m.kind === 'time' ? hm(o.v) : o.v) : ''; }),
       ...(mets.some((m) => m.clock) ? (() => { const o = mets.filter((m) => m.clock).map((m) => metricOn(d, m.id)).find((x) => x?.bed); return [o?.bed ?? '', o?.wake ?? '']; })() : []),
       ...(mets.some((m) => m.score) ? [mets.filter((m) => m.score).map((m) => metricOn(d, m.id)?.s).find((x) => x != null) ?? ''] : []),
@@ -627,11 +631,12 @@
   /* ---------- snackbar with undo ---------- */
   let snackTimer;
   const snack = (text, undoable = true) => {
+    ui.undoWeights = null; // 只有匯入體重那一則可以復原體重
     $('#snackbar-text').textContent = text;
     $('[data-undo]').hidden = !undoable;
     $('#snackbar').hidden = false;
     clearTimeout(snackTimer);
-    snackTimer = setTimeout(() => { $('#snackbar').hidden = true; ui.undo = null; }, 5000);
+    snackTimer = setTimeout(() => { $('#snackbar').hidden = true; ui.undo = null; ui.undoWeights = null; }, 5000);
   };
   const checkpoint = () => { ui.undo = JSON.stringify(state.logs); ui.undoWater = null; };
 
@@ -1056,17 +1061,111 @@
   const weightSheet = (date) => {
     const cur = weightOn(date)?.kg ?? latestWeight()?.kg ?? '';
     const recent = sortedWeights().reverse().slice(0, 8);
-    openSheet(`<form data-weight="${date}">
+    openSheet(`<form data-weight="${date}" novalidate>
       <h2 id="sheet-title">體重</h2><p class="sheet__sub">${longDate(date)}${state.body.target ? `，目標 ${state.body.target} kg` : ''}</p>
       <label class="field"><span>體重（kg）</span><input name="kg" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${cur}" required></label>
+      <label class="field"><span>體脂率（%，選填）</span><input name="fat" type="number" inputmode="decimal" min="3" max="70" step="0.1" value="${weightOn(date)?.fat ?? ''}"></label>
       <p class="list-note list-note--flush" data-bmi>${state.body.height ? '' : '到「個人」填身高，就會算出 BMI。'}</p>
       <p class="form-help" aria-live="polite" data-help></p>
       <div class="sheet__actions">${weightOn(date) ? `<button class="btn btn--text" type="button" data-weight-del="${date}">刪除這天</button>` : ''}<button class="btn" type="submit">儲存</button></div>
       ${weightChart()}
-      ${recent.length ? `<h3 class="sheet__h3">最近紀錄</h3><ul class="wlist">${recent.map((w) => `<li><span>${longDate(w.date).split('，')[0]}</span><b>${w.kg} kg</b></li>`).join('')}</ul>` : ''}
+      ${recent.length ? `<h3 class="sheet__h3">最近紀錄</h3><ul class="wlist">${recent.map((w) => `<li><span>${longDate(w.date).split('，')[0]}</span><b>${wText(w)}</b></li>`).join('')}</ul>` : ''}
+      <label class="btn btn--text wimp">${icon('upload', 20)}匯入體重 CSV<input class="visually-hidden" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel" data-import-weights></label>
     </form>`);
     sheet.querySelector('[name="kg"]').select(); // 直接打就蓋掉上次的數字
     updateBmi();
+  };
+  /* 匯入體重 CSV（例如 OMRON 體重計 App 匯出的檔案）。
+     只讀日期、體重和體脂率，其他欄位略過；檔案只在這支手機裡讀，不會上傳。
+     同一天量很多次取最早的一次；同一天已經有體重而且數字不同，先問要留哪個。 */
+  const readText = async (file) => {
+    const buf = await file.arrayBuffer(), b = new Uint8Array(buf);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(buf);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('big5').decode(buf); } // 舊版 Excel 存的中文 CSV
+  };
+  const csvRows = (text) => {
+    const first = text.split(/\r?\n/).find((l) => /體重|weight/i.test(l)) || '';
+    const sep = ['\t', ',', ';'].map((c) => [first.split(c).length, c]).sort((a, b) => b[0] - a[0])[0][1];
+    const rows = [];
+    let row = [], cell = '', quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += c; i++; } else quoted = false; }
+      else if (c === '"' && !cell.trim()) { cell = ''; quoted = true; }
+      else if (c === sep) { row.push(cell.trim()); cell = ''; }
+      else if (c === '\n' || c === '\r') { row.push(cell.trim()); cell = ''; if (row.some(Boolean)) rows.push(row); row = []; }
+      else cell += c;
+    }
+    row.push(cell.trim());
+    if (row.some(Boolean)) rows.push(row);
+    return rows;
+  };
+  // 只收「年在前面」的日期：06/07/2026 分不出是六月還是七月，不猜
+  const readWhen = (t) => {
+    const m = /^(\d{4})\s*[/.\-年]\s*(\d{1,2})\s*[/.\-月]\s*(\d{1,2})\s*日?(?:[T\s]*(上午|下午|AM|PM)?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?)?/i.exec(t || '');
+    if (!m) return null;
+    const [y, mo, d] = [m[1], m[2], m[3]].map(Number), half12 = (m[4] || m[7] || '').toUpperCase();
+    let h = m[5] == null ? 12 : Number(m[5]); // 沒寫時間就當中午，不會被「一天從幾點開始」推到前一天
+    if (half12 && m[5] != null) h = (h % 12) + (/下午|PM/.test(half12) ? 12 : 0);
+    const at = new Date(y, mo - 1, d, h, Number(m[6] || 0));
+    return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d && h < 24 ? at : null;
+  };
+  const readWeights = (text) => {
+    const rows = csvRows(text), isDate = (c) => /日期|時間|date|time/i.test(c) && !/時區|zone/i.test(c), isKg = (c) => /^(體重|body ?weight|weight)/i.test(c);
+    const at = rows.findIndex((r) => r.some(isDate) && r.some(isKg));
+    if (at < 0) return null;
+    const head = rows[at], di = head.findIndex(isDate), ki = head.findIndex(isKg);
+    const fi = head.findIndex((c) => /^(體脂|body ?fat)/i.test(c) && /[%％率]/.test(c) && !/量|kg|公斤/i.test(c)); // 「體脂肪量(kg)」不是體脂率
+    const rate = /lb|磅|pound/i.test(head[ki]) ? 0.45359237 : /斤/.test(head[ki]) && !/公斤/.test(head[ki]) ? 0.6 : 1;
+    const days = new Map(); // 日期 → { at, kg, fat? }，留最早的一次
+    let bad = 0, more = 0;
+    rows.slice(at + 1).forEach((r) => {
+      const when = readWhen(r[di]), kg = Math.round(parseFloat((r[ki] || '').replace(',', '.')) * rate * 10) / 10;
+      const date = when && iso(new Date(when.getTime() - (state.dayStart || 0) * 3600e3));
+      if (!date || date > today() || !(kg >= 20 && kg <= 300)) { bad++; return; }
+      const cur = days.get(date), fat = fi < 0 ? NaN : Math.round(parseFloat((r[fi] || '').replace(',', '.')) * 10) / 10;
+      if (cur) more++;
+      if (!cur || when < cur.at) days.set(date, { at: when, kg, ...(okFat(fat) ? { fat } : {}) });
+    });
+    return { days: [...days].map(([date, { at: _, ...x }]) => ({ date, ...x })).sort((a, b) => b.date.localeCompare(a.date)), bad, more };
+  };
+  const importWeights = async (file) => {
+    const got = await readText(file).then(readWeights).catch(() => null);
+    if (!got) return snack('這個檔案找不到「日期」和「體重」欄位，沒有匯入', false);
+    if (!got.days.length) return snack('檔案裡沒有讀得懂的體重，沒有匯入', false);
+    // add 新的一天、fill 體重一樣只差體脂率、diff 數字不同
+    const old = (x) => weightOn(x.date), add = [], fill = [], diff = [];
+    let same = 0;
+    got.days.forEach((x) => {
+      const o = old(x);
+      if (!o) add.push(x);
+      else if (o.kg !== x.kg || (o.fat != null && x.fat != null && o.fat !== x.fat)) diff.push({ ...o, ...x });
+      else if (o.fat == null && x.fat != null) fill.push(x);
+      else same++;
+    });
+    if (!add.length && !fill.length && !diff.length) return snack(`${same} 天的體重都已經有了，沒有新的要匯入`, false);
+    ui.wimp = { add, fill, diff };
+    const day = (d) => (d.slice(0, 4) === today().slice(0, 4) ? '' : `${Number(d.slice(0, 4))} 年 `) + longDate(d).split('，')[0];
+    const list = (l, row) => `<ul class="wlist">${l.slice(0, 7).map(row).join('')}${l.length > 7 ? `<li><span>還有 ${l.length - 7} 天</span></li>` : ''}</ul>`;
+    const notes = [got.more ? `同一天量了好幾次，取最早的一次（略過 ${got.more} 筆）。` : '', got.bad ? `有 ${got.bad} 行的日期或體重看不懂，沒有列入。` : ''].filter(Boolean);
+    openSheet(`<form data-weight-import>
+      <h2 id="sheet-title">匯入體重</h2><p class="sheet__sub">${day(got.days.at(-1).date)}${got.days.length > 1 ? ` 到 ${day(got.days[0].date)}` : ''}，共 ${got.days.length} 天</p>
+      <div class="calc">${add.length || !fill.length ? `<p><span>新增</span><strong>${add.length} 天</strong></p>` : ''}${fill.length ? `<p><span>補上體脂率</span><strong>${fill.length} 天</strong></p>` : ''}${diff.length ? `<p><span>和現有的不同</span><strong>${diff.length} 天</strong></p>` : ''}${same ? `<p><span>已經有，數字一樣</span><strong>${same} 天</strong></p>` : ''}</div>
+      ${notes.map((t) => `<p class="list-note list-note--flush">${t}</p>`).join('')}
+      ${diff.length ? `<h3 class="sheet__h3">數字不同的 ${diff.length} 天</h3>
+      <fieldset class="seg" aria-label="數字不同時要用哪個"><label><input type="radio" name="keep" value="mine" checked><span>保留現有的</span></label><label><input type="radio" name="keep" value="file"><span>改用檔案的</span></label></fieldset>
+      ${list(diff, (x) => `<li><span>${day(x.date)}</span><b class="wdiff"><span>現有 ${wText(old(x))}</span><span>檔案 ${wText(x)}</span></b></li>`)}` : ''}
+      ${add.length ? `<h3 class="sheet__h3">新增的 ${add.length} 天</h3>${list(add, (x) => `<li><span>${day(x.date)}</span><b>${wText(x)}</b></li>`)}` : ''}
+      ${fill.length ? `<h3 class="sheet__h3">補上體脂率的 ${fill.length} 天</h3>${list(fill, (x) => `<li><span>${day(x.date)}</span><b>${wText(x)}</b></li>`)}` : ''}
+      <div class="sheet__actions"><button class="btn btn--text" type="button" data-sheet-close>取消</button><button class="btn" type="submit" data-wimp-go></button></div>
+    </form>`, true);
+    syncWeightImport();
+  };
+  const syncWeightImport = () => {
+    const form = sheet.querySelector('form[data-weight-import]'), b = form.querySelector('[data-wimp-go]');
+    const n = ui.wimp.add.length + ui.wimp.fill.length + (form.keep?.value === 'file' ? ui.wimp.diff.length : 0);
+    b.textContent = n ? `匯入 ${n} 天` : '沒有要匯入的'; b.disabled = !n;
   };
   const updateBmi = () => {
     const form = sheet.querySelector('form[data-weight]');
@@ -1776,13 +1875,28 @@
       bmiCard = statCard('BMI', `${v}<small> ${band[0]}範圍</small>`, `身高 ${state.body.height} cm，${now.from} ${r1(now.kg)} kg`,
         `<div class="bmi" style="--x: ${x(v)}" aria-hidden="true"><span class="bmi__bar">${BMI_BANDS.map((b) => `<i class="${b === band ? 'is-on' : ''}" style="flex-grow: ${b[2] - b[1]}">${b[0]}</i>`).join('')}</span><em></em><span class="bmi__ax">${[18.5, 24, 27].map((n) => `<small style="--x: ${x(n)}">${n}</small>`).join('')}</span></div>${statRef('BMI 分不出肌肉和脂肪，有在重訓的人可能會偏高。範圍是國健署的成人標準。')}`);
     }
-    return rateCard + bmiCard;
+    return rateCard + bmiCard + fatCard();
+  };
+  // 每 7 天一段：有量體脂率的那幾天，體脂率、脂肪和脂肪以外的平均
+  const weekFats = (n = 8) => Array.from({ length: n }, (_, i) => {
+    const l = state.weights.filter((w) => w.fat != null && w.date <= today() && Math.floor(daysAgo(w.date) / 7) === i), avg = (f) => l.reduce((a, w) => a + f(w), 0) / l.length;
+    return l.length ? { fat: avg((w) => w.fat), kg: avg((w) => (w.kg * w.fat) / 100), lean: avg((w) => w.kg * (1 - w.fat / 100)) } : null;
+  });
+  const fatCard = () => {
+    const F = weekFats(), last = sortedWeights().filter((w) => w.fat != null && w.date <= today()).at(-1);
+    if (!last) return statCard('體脂率', '還沒有紀錄', '體重計有量的話，記體重時可以一起填。', `<div class="stat__act"><button class="btn btn--tonal" type="button" data-weight-open>${icon('add', 20)}記體重和體脂率</button></div>`);
+    const now = F[0] || { fat: last.fat, kg: (last.kg * last.fat) / 100, lean: last.kg * (1 - last.fat / 100) }, k = F[0] && [4, 3, 2, 1].find((i) => F[i]), was = k && F[k];
+    const row = (name, key) => `<li><span>${name}${was ? `<small>${than(now[key], was[key], 'kg') === '一樣' ? `和 ${k} 週前一樣` : `比 ${k} 週前${than(now[key], was[key], 'kg')}`}</small>` : ''}</span><b>約 ${r1(now[key])} kg</b></li>`;
+    const t = was && than(now.fat, was.fat, '個百分點');
+    return statCard('體脂率', `${r1(now.fat)}<small> %</small>`, `${F[0] ? '近 7 天平均' : `${shortDate(last.date)} 量的`}${was ? `，${t === '一樣' ? `和 ${k} 週前一樣` : `比 ${k} 週前${t}`}` : ''}`,
+      `<ul class="wlist wlist--fat">${row('脂肪', 'kg')}${row('脂肪以外', 'lean')}</ul>${statRef('脂肪以外包含肌肉、水分和骨頭，不等於肌肉。體脂率是體重計估的，喝水和運動都會影響，看幾週的變化比較準。')}<div class="stat__act"><a class="btn btn--text" href="#trends/weight">${icon('chart', 20)}看趨勢圖</a></div>`);
   };
   const bodyInfo = () => openSheet(`<h2 id="sheet-title">怎麼算的</h2><ul class="minfo">
       <li>體重每天會上下跳，所以用每 7 天的平均來比。最近 7 天包含今天。</li>
       <li>每週體重變化是最近 7 天和 4 週前比，再平均到每一週。資料不到 4 週，就用有的週數。</li>
       <li>BMI 是體重（公斤）÷ 身高（公尺）÷ 身高（公尺）。</li>
-      <li>BMI 的範圍只適用 18 歲以上，懷孕時也不適用。</li></ul>
+      <li>BMI 的範圍只適用 18 歲以上，懷孕時也不適用。</li>
+      <li>脂肪是體重 × 體脂率，脂肪以外是體重減掉脂肪，都用同一天量的來算，再取 7 天平均。</li></ul>
       <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>知道了</button></div>`, true);
 
   /* 肌群狀態（#muscles）：每個部位多久沒練、最近 7 天做了幾組。全部由練完的紀錄算出來，不猜恢復程度。
@@ -1945,28 +2059,31 @@
   };
 
   /* 體重：點是每天量的，粗線是那天往前 7 天的平均 */
+  // 每天量的點加上 7 天平均線，體重和體脂率共用
+  const trDaily = (pts, k0, { name, unit, say, tgt, diff = unit }) => {
+    const len = pts.length, line = pts.filter((p) => p.t != null), dots = pts.filter((p) => p.v != null), gap = unit === '%' ? '' : ' ';
+    const a = line[0], z = line.at(-1), lastDot = dots.at(-1), vals = [...line.map((p) => p.t), ...dots.map((p) => p.v)], lo = Math.min(...vals), hi = Math.max(...vals);
+    const showT = tgt && Math.max(hi, tgt) - Math.min(lo, tgt) <= Math.max(6, (hi - lo) * 2.5); // 目標太遠就不畫，不然線會被壓扁
+    const ticks = ticksOf(showT ? Math.min(lo, tgt) : lo, showT ? Math.max(hi, tgt) : hi, 4), H = 214, b = ticks[0], u = ticks.at(-1), x = (k) => SL + 8 + ((k0 + len - 1 - k) / (len - 1)) * (SW - SL - 18), y = (v) => 14 + ((u - v) / (u - b)) * (H - 14 - SB);
+    const runs = pts.reduce((l, p) => { if (p.t == null) l.push([]); else l.at(-1).push(p); return l; }, [[]]).filter((l) => l.length > 1), third = Math.round((len - 1) / 3);
+    const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" role="img" aria-label="${name} 7 天平均，${mdOf(agoIso(a.k))} ${r1(a.t)} ${say}，到 ${mdOf(agoIso(z.k))} ${r1(z.t)} ${say}${showT ? `，目標 ${tgt} ${say}` : ''}">${statGrid(ticks, y)}
+      ${showT ? `<line class="tgoal tgoal--dash" x1="${SL}" x2="${SW}" y1="${y(tgt)}" y2="${y(tgt)}"/>` : ''}${dots.map((p) => `<circle class="tdot" cx="${x(p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${len > 28 ? 3 : 4}"/>`).join('')}
+      ${runs.map((l) => `<polyline class="tline" points="${l.map((p) => `${x(p.k).toFixed(1)},${y(p.t).toFixed(1)}`).join(' ')}"/>`).join('')}<circle class="tend" cx="${x(z.k)}" cy="${y(z.t)}" r="5"/>
+      ${showT ? `<text class="wchart__lab" x="${SW}" y="${y(tgt) - 7}" text-anchor="end">目標 ${tgt} ${unit}</text>` : ''}${[len - 1, len - 1 - third, third, 0].map((k, i) => `<text class="wchart__lab" x="${x(k0 + k)}" y="${H - 6}" text-anchor="${['start', 'middle', 'middle', 'end'][i]}">${k0 + k ? mdOf(agoIso(k0 + k)) : '今天'}</text>`).join('')}</svg>`;
+    const t = than(z.t, a.t, diff), seen = `${lastDot.k ? `${mdOf(agoIso(lastDot.k))} ` : '今天'}量到 ${r1(lastDot.v)}${gap}${unit}`;
+    return statCard(`${name}趨勢`, `${r1(z.t)}<small> ${unit}</small>`, a === z || dots.length < 2 ? `${seen}，量兩天以上才能比較` : `${t === '一樣' ? `和 ${mdOf(agoIso(a.k))} 一樣` : `比 ${mdOf(agoIso(a.k))} ${t}`}，${seen}`, chart + trKey([['k-line', '7 天平均'], ['k-dot', '每天量的']]));
+  };
   const trWeight = () => {
     const kgs = new Map(state.weights.filter((w) => w.date <= today()).map((w) => [daysAgo(w.date), w.kg])), addKg = `<button class="btn btn--tonal" type="button" data-weight-open>${icon('add', 20)}記體重</button>`;
     if (!kgs.size) return trEmpty('還沒有體重紀錄', '量兩天以上，這裡就會畫出趨勢。', addKg);
     const len = tr.kg, n = len / 7, k0 = tr.off.weight * len, tgt = state.body.target, W = weekKgs((tr.off.weight + 1) * n + 1), far = Math.max(...kgs.keys());
-    const pts = Array.from({ length: len }, (_, i) => { const k = k0 + len - 1 - i, near = [0, 1, 2, 3, 4, 5, 6].map((j) => kgs.get(k + j)).filter((v) => v != null); return { k, v: kgs.get(k), t: near.length ? meanOf(near) : null }; });
-    const range = trRange(`${mdOf(agoIso(k0 + len - 1))}～${mdOf(agoIso(k0))}`, far > k0 + len - 1, trSwitch('kg', [[28, '4 週'], [84, '12 週']])), line = pts.filter((p) => p.t != null), dots = pts.filter((p) => p.v != null);
-    let card;
-    if (!dots.length) card = statCard('體重趨勢', '沒有量', '這段時間沒有量體重。', k0 ? '' : `<div class="stat__act">${addKg}</div>`);
-    else {
-      const a = line[0], z = line.at(-1), lastDot = dots.at(-1), vals = [...line.map((p) => p.t), ...dots.map((p) => p.v)], lo = Math.min(...vals), hi = Math.max(...vals);
-      const showT = tgt && Math.max(hi, tgt) - Math.min(lo, tgt) <= Math.max(6, (hi - lo) * 2.5); // 目標太遠就不畫，不然線會被壓扁
-      const ticks = ticksOf(showT ? Math.min(lo, tgt) : lo, showT ? Math.max(hi, tgt) : hi, 4), H = 214, b = ticks[0], u = ticks.at(-1), x = (k) => SL + 8 + ((k0 + len - 1 - k) / (len - 1)) * (SW - SL - 18), y = (v) => 14 + ((u - v) / (u - b)) * (H - 14 - SB);
-      const runs = pts.reduce((l, p) => { if (p.t == null) l.push([]); else l.at(-1).push(p); return l; }, [[]]).filter((l) => l.length > 1), third = Math.round((len - 1) / 3);
-      const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" role="img" aria-label="體重 7 天平均，${mdOf(agoIso(a.k))} ${r1(a.t)} 公斤，到 ${mdOf(agoIso(z.k))} ${r1(z.t)} 公斤${showT ? `，目標 ${tgt} 公斤` : ''}">${statGrid(ticks, y)}
-        ${showT ? `<line class="tgoal tgoal--dash" x1="${SL}" x2="${SW}" y1="${y(tgt)}" y2="${y(tgt)}"/>` : ''}${dots.map((p) => `<circle class="tdot" cx="${x(p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${len > 28 ? 3 : 4}"/>`).join('')}
-        ${runs.map((l) => `<polyline class="tline" points="${l.map((p) => `${x(p.k).toFixed(1)},${y(p.t).toFixed(1)}`).join(' ')}"/>`).join('')}<circle class="tend" cx="${x(z.k)}" cy="${y(z.t)}" r="5"/>
-        ${showT ? `<text class="wchart__lab" x="${SW}" y="${y(tgt) - 7}" text-anchor="end">目標 ${tgt} kg</text>` : ''}${[len - 1, len - 1 - third, third, 0].map((k, i) => `<text class="wchart__lab" x="${x(k0 + k)}" y="${H - 6}" text-anchor="${['start', 'middle', 'middle', 'end'][i]}">${k0 + k ? mdOf(agoIso(k0 + k)) : '今天'}</text>`).join('')}</svg>`;
-      const t = than(z.t, a.t, 'kg'), seen = `${lastDot.k ? `${mdOf(agoIso(lastDot.k))} ` : '今天'}量到 ${r1(lastDot.v)} kg`;
-      card = statCard('體重趨勢', `${r1(z.t)}<small> kg</small>`, a === z || dots.length < 2 ? `${seen}，量兩天以上才能比較` : `${t === '一樣' ? `和 ${mdOf(agoIso(a.k))} 一樣` : `比 ${mdOf(agoIso(a.k))} ${t}`}，${seen}`, chart + trKey([['k-line', '7 天平均'], ['k-dot', '每天量的']]));
-    }
+    const ptsOf = (map) => Array.from({ length: len }, (_, i) => { const k = k0 + len - 1 - i, near = [0, 1, 2, 3, 4, 5, 6].map((j) => map.get(k + j)).filter((v) => v != null); return { k, v: map.get(k), t: near.length ? meanOf(near) : null }; }), pts = ptsOf(kgs);
+    const range = trRange(`${mdOf(agoIso(k0 + len - 1))}～${mdOf(agoIso(k0))}`, far > k0 + len - 1, trSwitch('kg', [[28, '4 週'], [84, '12 週']])), dots = pts.filter((p) => p.v != null);
+    const card = dots.length ? trDaily(pts, k0, { name: '體重', unit: 'kg', say: '公斤', tgt }) : statCard('體重趨勢', '沒有量', '這段時間沒有量體重。', k0 ? '' : `<div class="stat__act">${addKg}</div>`);
+    const fats = new Map(state.weights.filter((w) => w.fat != null && w.date <= today()).map((w) => [daysAgo(w.date), w.fat])), fpts = ptsOf(fats);
+    const fat = !fats.size ? '' : fpts.some((p) => p.v != null) ? trDaily(fpts, k0, { name: '體脂率', unit: '%', say: '%', diff: '個百分點' }) : statCard('體脂率趨勢', '沒有量', '這段時間沒有量體脂率。');
     const rows = Array.from({ length: n }, (_, i) => { const w = k0 / 7 + i, k = w * 7, m = W[w], p = W[w + 1], got = [0, 1, 2, 3, 4, 5, 6].filter((j) => kgs.has(k + j)).length; return `<li><span>${mdOf(agoIso(k + 6))}～${mdOf(agoIso(k))}<small>${got ? `量了 ${got} 天` : '沒有量'}</small></span><b>${m == null ? '－' : `${r1(m)} kg`}</b><span class="tweeks__d">${m == null || p == null ? '' : than(m, p, '').trim()}</span></li>`; }).slice(0, Math.max(1, Math.floor(far / 7) - k0 / 7 + 1)); // 還沒開始量的那幾週不列
-    return `${range}${card}<h2 class="list-head">每 7 天平均</h2><ul class="tweeks">${rows.join('')}</ul><p class="list-note tnote">右邊的數字是和前 7 天比，單位是 kg。</p>${k0 ? '' : trGoal()}`;
+    return `${range}${card}${fat}<h2 class="list-head">每 7 天平均體重</h2><ul class="tweeks">${rows.join('')}</ul><p class="list-note tnote">右邊的數字是和前 7 天比，單位是 kg。</p>${k0 ? '' : trGoal()}`;
   };
   /* 目標進度：近 8 週，每根長條是那週平均離目標還有多少 */
   const trGoal = () => {
@@ -2464,7 +2581,7 @@
       <h2 class="list-head">身體與目標</h2>
       <ul class="list">
         ${setTile('scale', '體重', lastW ? `最近 ${lastW.kg} kg，${shortDate(lastW.date)}` : '還沒有紀錄', `${state.weights.length} 筆`, 'data-weight-open')}
-        <li><a class="tile" href="#body"><span class="tile__lead">${icon('table', 22)}</span><span class="tile__txt"><span class="tile__title">身體數值</span><span class="tile__sub">每週體重變化、BMI</span></span><span class="tile__trail">${icon('right')}</span></a></li>
+        <li><a class="tile" href="#body"><span class="tile__lead">${icon('table', 22)}</span><span class="tile__txt"><span class="tile__title">身體數值</span><span class="tile__sub">每週體重變化、BMI、體脂率</span></span><span class="tile__trail">${icon('right')}</span></a></li>
         ${setTile('ruler', '身高', '算 BMI 用', state.body.height ? `${state.body.height} cm` : '未填', 'data-set-height')}
         ${setTile('flag', '目標體重', '營養師或自己設定的目標', state.body.target ? `${state.body.target} kg` : '未填', 'data-set-target')}
         ${setTile('water', '每日喝水目標', '首頁的喝水進度依這個計算', `${state.waterGoal} ml`, 'data-set-water-goal')}
@@ -2487,6 +2604,8 @@
       <ul class="list">
         ${setTile('download', '匯出備份', '全部資料存成一個 JSON 檔，含照片', '', 'data-export-json')}
         ${setTile('table', '匯出紀錄表', '每一筆紀錄存成 CSV，可以用 Excel 開，給營養師看', '', 'data-export-csv')}
+        <li><label class="tile"><span class="tile__lead">${icon('scale', 22)}</span><span class="tile__txt"><span class="tile__title">匯入體重 CSV</span><span class="tile__sub">體重計 App 匯出的檔案，體脂率也會一起讀</span></span><span></span>
+          <input class="visually-hidden" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel" data-import-weights></label></li>
         <li><label class="tile"><span class="tile__lead">${icon('upload', 22)}</span><span class="tile__txt"><span class="tile__title">從備份還原</span><span class="tile__sub">選之前匯出的 JSON 檔，會取代目前的資料</span></span><span></span>
           <input class="visually-hidden" type="file" accept="application/json,.json" data-import-json></label></li>
         <li><div class="tile" role="group" aria-label="代換標準"><span class="tile__lead">${icon('info', 22)}</span><span class="tile__txt"><span class="tile__title">代換標準</span><span class="tile__sub">示範版本，待依營養師版本確認</span></span><span></span></div></li>
@@ -3293,7 +3412,7 @@
       state.body.target = num('target', 20, 300);
       if (num('water', 500, 6000)) state.waterGoal = Math.round(num('water', 500, 6000));
       const kg = num('kg', 20, 300);
-      if (kg) state.weights = state.weights.filter((w) => w.date !== today()).concat({ date: today(), kg: Math.round(kg * 10) / 10 });
+      if (kg) state.weights = state.weights.filter((w) => w.date !== today()).concat({ ...weightOn(today()), date: today(), kg: Math.round(kg * 10) / 10 });
       finishOnboarding();
       snack('設定完成，開始記錄吧', false);
     }
@@ -3313,12 +3432,23 @@
       if (ml) state.water[form.dataset.water] = ml; else delete state.water[form.dataset.water];
       save(); closeSheet(); render(); snack(`喝水 ${ml} ml`, false);
     }
+    if (form.dataset.weightImport !== undefined) {
+      const put = [...ui.wimp.add, ...ui.wimp.fill, ...(form.keep?.value === 'file' ? ui.wimp.diff : [])], days = new Set(put.map((x) => x.date)), before = state.weights;
+      if (!put.length) return;
+      state.weights = before.filter((w) => !days.has(w.date)).concat(put);
+      if (!save()) { state.weights = before; return snack('瀏覽器空間不夠，沒有匯入', false); }
+      ui.wimp = null; closeSheet(); render();
+      snack(`已匯入 ${put.length} 天的體重`); ui.undoWeights = before;
+      return;
+    }
     if (form.dataset.weight) {
       const kg = Math.round(parseFloat(form.kg.value) * 10) / 10;
       if (!(kg >= 20 && kg <= 300)) { form.kg.setAttribute('aria-invalid', ''); help.textContent = '請輸入 20 到 300 之間的體重。'; form.kg.focus(); return; }
-      const date = form.dataset.weight;
-      state.weights = state.weights.filter((w) => w.date !== date).concat({ date, kg });
-      save(); closeSheet(); render(); snack(`已記錄 ${kg} kg`, false);
+      const date = form.dataset.weight, fat = form.fat.value.trim() ? Math.round(parseFloat(form.fat.value) * 10) / 10 : null;
+      if (fat != null && !okFat(fat)) { form.fat.setAttribute('aria-invalid', ''); help.textContent = '體脂率請輸入 3 到 70 之間的數字，沒有量就留空。'; form.fat.focus(); return; }
+      const w = { date, kg, ...(fat != null ? { fat } : {}) };
+      state.weights = state.weights.filter((x) => x.date !== date).concat(w);
+      save(); closeSheet(); render(); snack(`已記錄 ${wText(w)}`, false);
     }
     if (form.dataset.metric) {
       const [date, id] = form.dataset.metric.split('|'), m = metricDef(id);
@@ -3488,6 +3618,13 @@
       form.querySelector('[data-chart]').innerHTML = ui.metricView === 'score' ? scoreChart(m) : metricChart(m);
       return;
     }
+    if (e.target.matches('[data-import-weights]')) {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (f) await importWeights(f);
+      return;
+    }
+    if (e.target.closest('form[data-weight-import]')) return syncWeightImport();
     if (e.target.matches('[data-import-json]')) {
       const f = e.target.files?.[0];
       e.target.value = '';
@@ -3594,7 +3731,9 @@
       state.logs = state.logs.filter((l) => l.id !== d.delete);
       save(); closeSheet(); render(); snack('已刪除一筆');
     }
-    if (d.undo !== undefined && ui.undoWater) {
+    if (d.undo !== undefined && ui.undoWeights) {
+      state.weights = ui.undoWeights; ui.undoWeights = null; save(); $('#snackbar').hidden = true; render();
+    } else if (d.undo !== undefined && ui.undoWater) {
       const { date, ml } = ui.undoWater;
       if (ml) state.water[date] = ml; else delete state.water[date];
       ui.undoWater = null; save(); $('#snackbar').hidden = true; render();
