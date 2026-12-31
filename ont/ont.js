@@ -576,7 +576,7 @@
     state = next;
     state.onboarded = true;
     if (!save()) { state = before; return snack('瀏覽器空間不夠，還原失敗，原本的資料沒有變', false); }
-    ui.diaryDate = today(); render();
+    ui.plan = null; ui.diaryDate = today(); render();
     snack(dropped ? `已從備份還原，${dropped} 張照片格式不對，沒有匯入` : '已從備份還原', false);
   };
 
@@ -624,7 +624,7 @@
     ui.query = code;
     const q = $('#q');
     if (q) q.value = code;
-    $('#add-results').innerHTML = addResults();
+    drawAdd();
     $('#add-results').querySelector('button')?.focus();
   };
 
@@ -661,7 +661,7 @@
     const tg = dayTargets(date);
     const t = eaten(date), had = sum(t), goal = dailyTotal(date), left = goal - had, over = left < 0;
     return `<section class="dash" ${over ? 'data-over' : ''} aria-label="${date === today() ? '今日' : longDate(date)}份數總覽">
-      <div class="dash__top">${chip}<a class="icon-btn" href="#profile" aria-label="日程與代換標準">${icon('info', 22)}</a></div>
+      <div class="dash__top">${chip}<a class="icon-btn" href="#profile/plans" aria-label="日程與課表">${icon('info', 22)}</a></div>
       <div class="dash__row">
         <div class="dash__side"><svg aria-hidden="true"><use href="#i-add"/></svg><b>${fmt(had)}</b><span>已吃</span></div>
         <div class="ring">${bigRing(goal ? had / goal : 0)}
@@ -747,6 +747,10 @@
     const inPlan = planFor(date).order.includes(m.id);
     const goalText = (goal ? `${fmt(had)} / ${fmt(goal)} 份` : (had ? `${fmt(had)} 份${inPlan ? '' : '，不在日程'}` : '不安排'))
       + (state.showKcal && had ? `，約 ${Math.round(mealKcal(date, m.id))} kcal` : '');
+    if (!rows.length && !noteOf(`${date}|${m.id}`)) return `<section class="meal meal--none" data-drop="${date}|${m.id}" aria-label="${m.name}">
+      <button class="irow irow--none" type="button" data-add-meal="${m.id}" data-add-date="${date}" aria-label="新增到${m.name}，${goal ? `目標 ${fmt(goal)} 份` : '不安排'}">${icon(m.icon, 24)}<span class="irow__name">${m.name}</span><span class="meal__goal">${goalText}</span>${icon('add', 22)}</button>
+      ${againRow(date, m.id)}
+    </section>`;
     return `<section class="meal" data-drop="${date}|${m.id}" aria-labelledby="mh-${date}-${m.id}">
       <div class="meal__head">${icon(m.icon)}<h2 id="mh-${date}-${m.id}">${m.name}</h2><span class="meal__goal">${goalText}</span>
         <button class="icon-btn" type="button" data-note-open="${date}|${m.id}" aria-label="${m.name}的照片與備註">${icon('camera', 22)}</button></div>
@@ -793,7 +797,6 @@
       ? (tgt ? (Math.abs(kg - tgt) < 0.05 ? '已到目標' : `離目標 ${Math.round(Math.abs(kg - tgt) * 10) / 10} kg`) : `${shortDate(date)}已記`)
       : (last ? `上次 ${shortDate(last.date)}` : '點一下記錄');
     return `<div class="quick ${all ? '' : 'quick--home'}">
-      ${all || state.training ? '' : trainCard()}
       ${workoutCard(date)}
       <section class="qcard" aria-labelledby="qw-${date}">
         <button class="qcard__main" type="button" data-water-open="${date}">
@@ -1069,7 +1072,7 @@
       <h2 id="sheet-title">體重</h2><p class="sheet__sub">${longDate(date)}${state.body.target ? `，目標 ${state.body.target} kg` : ''}</p>
       <label class="field"><span>體重（kg）</span><input name="kg" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${cur}" required></label>
       <label class="field"><span>體脂率（%，選填）</span><input name="fat" type="number" inputmode="decimal" min="3" max="70" step="0.1" value="${weightOn(date)?.fat ?? ''}"></label>
-      <p class="list-note list-note--flush" data-bmi>${state.body.height ? '' : '到「個人」填身高，就會算出 BMI。'}</p>
+      <p class="list-note list-note--flush" data-bmi>${state.body.height ? '' : '到「個人」的「身高與目標」填身高，就會算出 BMI。'}</p>
       <p class="form-help" aria-live="polite" data-help></p>
       <div class="sheet__actions">${weightOn(date) ? `<button class="btn btn--text" type="button" data-weight-del="${date}">刪除這天</button>` : ''}<button class="btn" type="submit">儲存</button></div>
       ${weightChart()}
@@ -1295,17 +1298,16 @@
     beginTraining(r);
   };
 
-  // 首頁「下次訓練」的動作清單：先列 3 個，其餘點開才看。重量和按「開始」後帶入的一樣
-  const LIST_FEW = 3;
+  // 首頁「下次訓練」的動作清單，平常收起來，點開才看。重量和按「開始」後帶入的一樣
   const nextMoves = (r) => {
-    const n = r.items.length, all = n <= LIST_FEW || !!ui.movesOpen;
+    const n = r.items.length, all = !!ui.movesOpen;
     const load = (i) => {
       const k = moveMode(i.m), kg = Math.max(...planSets(i).map((x) => x.kg ?? -1));
       if (k) return `，<b>${esc(i.reps)} ${MODES[k].unit}</b>`;
       return kg < 0 ? '' : `，<b>${kgText(kg)}</b>`;
     };
-    return `<ol class="tlist" id="next-moves">${r.items.slice(0, all ? n : LIST_FEW).map((i) => `<li><span>${esc(moveName(i.m))}</span><span>${i.sets} 組${load(i)}</span></li>`).join('')}</ol>
-      ${n > LIST_FEW ? `<button class="btn btn--text tlist__more" type="button" data-next-moves aria-expanded="${all}" aria-controls="next-moves">${all ? '收起' : `看全部 ${n} 個動作`}${icon(all ? 'up' : 'down', 18)}</button>` : ''}`;
+    return `<button class="btn btn--text tlist__more" type="button" data-next-moves aria-expanded="${all}">${all ? '收起動作' : `看 ${n} 個動作`}${icon(all ? 'up' : 'down', 18)}</button>
+      ${all ? `<ol class="tlist">${r.items.map((i) => `<li><span>${esc(moveName(i.m))}</span><span>${i.sets} 組${load(i)}</span></li>`).join('')}</ol>` : ''}`;
   };
   // 哪裡最久沒練，點了看全部部位
   const muscleHint = () => {
@@ -1325,9 +1327,9 @@
     const nx = nextRoutine(), did = sessionsDesc().find((s) => s.date === today() && s.rid);
     if (did) {
       const min = state.workouts.find((w) => w.sid === did.id)?.min;
-      return card('今天練完了', esc(did.name), `${sessionSets(did)} 組${min ? `，${min} 分` : ''}。下次輪到「${esc(nx.name)}」`, `<div class="tcard__acts"><button class="btn btn--tonal" type="button" data-session-open="${did.id}">看明細</button><button class="btn btn--text" type="button" data-train-pick>再練一張</button></div>`, muscleHint());
+      return card('今天練完了', esc(did.name), `${sessionSets(did)} 組${min ? `，${min} 分` : ''}。下次輪到「${esc(nx.name)}」`, `<button class="btn btn--tonal" type="button" data-session-open="${did.id}">看明細</button>`, muscleHint());
     }
-    return card('下次訓練', esc(nx.name), `${routineSets(nx)} 組${routineLast(nx)}`, `<div class="tcard__acts"><button class="btn" type="button" data-train-start="${nx.id}">開始</button>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-train-pick>換一張</button>' : ''}</div>`, nextMoves(nx) + muscleHint());
+    return card('下次訓練', esc(nx.name), `${routineSets(nx)} 組${routineLast(nx)}`, `<button class="btn" type="button" data-train-start="${nx.id}">開始</button>`, nextMoves(nx) + muscleHint());
   };
   const routineLast = (r) => { const s = sessionsDesc().find((x) => x.rid === r.id); return s ? `，上次 ${shortDate(s.date)}` : '，還沒練過'; };
 
@@ -2102,7 +2104,7 @@
       ${L.map((v, i) => { const c = SL + w * (i + 0.5); return `${v ? statCol(c - 11, 22, y(v), y(0)) : ''}${v != null && (i === 7 || i === 7 - s) ? `<text class="stat__val" x="${c}" y="${y(v) - 7}" text-anchor="middle">${v}</text>` : ''}${i % 2 ? '' : `<text class="wchart__lab" x="${c}" y="${H - 6}" text-anchor="middle">${date(7 - i)}</text>`}`; }).join('')}<line class="tgoal" x1="${SL}" x2="${SW}" y1="${y(0)}" y2="${y(0)}"/></svg>`;
     return statCard('目標進度', big, head, `<span class="tmeter tmeter--goal" aria-hidden="true"><i style="--w: ${prog}"></i></span><p class="tgoalrow"><span>${date(s)} 起那週<b>${r1(from)} kg</b></span><span>${moved ? `已經${moved < 0 ? '少' : '多'}了` : '到現在'}<b>${moved ? `${Math.abs(moved)} kg` : '沒變'}</b></span><span>目標<b>${T} kg</b></span></p>`)
       + statCard('每週離目標還有幾公斤', '', '', chart + trKey([['k-bar', '那週平均離目標多少'], ['k-goal', '到達目標']]))
-      + `<p class="list-note tnote">用每 7 天的平均算，不會預估哪一天到。目標體重是你或營養師填的，可以在「個人」修改。</p>`;
+      + `<p class="list-note tnote">用每 7 天的平均算，不會預估哪一天到。目標體重是你或營養師填的，可以在「個人」的「身高與目標」修改。</p>`;
   };
 
   /* 習慣：這個月哪幾天有記。運動包含練完的課表和手動記的運動 */
@@ -2135,11 +2137,9 @@
   /* 課表：清單、順序、編輯 */
   const routineSection = () => `<div class="head-row"><h2 class="list-head">我的課表</h2>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-routine-order>調整順序</button>' : ''}</div>
       <p class="list-note">照順序輪流。哪天沒練，下次就接著練同一張。</p>
-      <ul class="list">${state.routines.length ? `<li><${state.training ? 'a class="tile" href="#train"' : 'button class="tile" type="button" data-train-pick'}><span class="tile__lead">${icon('workout', 22)}</span><span class="tile__txt"><span class="tile__title">${state.training ? `繼續訓練：${esc(state.training.name)}` : '開始訓練'}</span><span class="tile__sub">${state.training ? '練到一半，進度已保留' : '選一張課表來練'}</span></span><span class="tile__trail">${icon('right')}</span></${state.training ? 'a' : 'button'}></li>` : ''}${state.routines.map((r) => `<li class="split"><button class="tile" type="button" data-routine-edit="${r.id}"><span class="tile__lead">${esc(r.name.slice(0, 1))}</span>
-          <span class="tile__txt"><span class="tile__title">${routineTitle(r)}${r === nextRoutine() ? ' <span class="badge">下次練</span>' : ''}</span><span class="tile__sub">${r.items.length} 個動作，${routineSets(r)} 組${routineLast(r)}</span></span><span></span></button>
-        <span class="split__acts"><button class="icon-btn" type="button" data-routine-edit="${r.id}" aria-label="編輯${esc(r.name)}">${icon('edit', 22)}</button><button class="icon-btn" type="button" data-routine-del="${r.id}" aria-label="刪除${esc(r.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
-        <li><button class="tile" type="button" ${state.routines.length ? 'data-routine-new' : 'data-routine-setup'}><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">${state.routines.length ? '新增課表' : '建立訓練課表'}</span><span class="tile__sub">${state.routines.length ? '張數不限，會排在最後一張後面' : '用三分化範本，或自己建'}</span></span><span></span></button></li>
-        ${state.routines.length || state.sessions.length ? `<li><a class="tile" href="#lifts"><span class="tile__lead">${icon('clock', 22)}</span><span class="tile__txt"><span class="tile__title">重量紀錄</span><span class="tile__sub">每個動作的重量、1RM 和總量</span></span><span class="tile__trail">${icon('right')}</span></a></li><li><a class="tile" href="#muscles/profile"><span class="tile__lead">${icon('person', 22)}</span><span class="tile__txt"><span class="tile__title">肌群狀態</span><span class="tile__sub">看哪個部位最久沒練</span></span><span class="tile__trail">${icon('right')}</span></a></li>` : ''}</ul>`;
+      <ul class="list">${state.routines.map((r) => `<li><button class="tile" type="button" data-routine-edit="${r.id}"><span class="tile__lead">${esc(r.name.slice(0, 1))}</span>
+          <span class="tile__txt"><span class="tile__title">${routineTitle(r)}${r === nextRoutine() ? ' <span class="badge">下次練</span>' : ''}</span><span class="tile__sub">${r.items.length} 個動作，${routineSets(r)} 組${routineLast(r)}</span></span><span class="tile__trail">${icon('right')}</span></button></li>`).join('')}
+        <li><button class="tile" type="button" ${state.routines.length ? 'data-routine-new' : 'data-routine-setup'}><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">${state.routines.length ? '新增課表' : '建立訓練課表'}</span><span class="tile__sub">${state.routines.length ? '張數不限，會排在最後一張後面' : '用三分化範本，或自己建'}</span></span><span></span></button></li></ul>`;
   const setupSheet = () => openSheet(`<h2 id="sheet-title">建立訓練課表</h2><p class="sheet__sub">課表會照順序輪流，不綁星期幾。之後都可以在「個人」修改。</p><ul class="list">
       <li><button class="tile" type="button" data-routine-template><span class="tile__lead">三</span><span class="tile__txt"><span class="tile__title">推／拉／腿</span><span class="tile__sub">三分化範本，每張 5～6 個動作，可以改</span></span><span class="tile__trail">${icon('right')}</span></button></li>
       <li><button class="tile" type="button" data-routine-new><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">自己建</span><span class="tile__sub">從一張空白課表開始</span></span><span class="tile__trail">${icon('right')}</span></button></li></ul>`, true);
@@ -2170,6 +2170,7 @@
       ${n ? `<p class="erow__sum">${n} 個動作，${P.items.reduce((t, x) => t + (Number(x.sets) || 0), 0)} 組。點一行可以修改。</p>
       <ol class="erows">${P.items.map((it, i) => { const open = i === P.open; return `<li class="erow ${open ? 'is-open' : ''}"><button class="erow__head" type="button" data-rt-open="${i}" aria-expanded="${open}"><span class="erow__n">${i + 1}</span><span class="erow__txt"><span class="irow__name">${esc(it.name)}</span><span class="erow__sub">${rowText(it)}</span></span>${icon(open ? 'up' : 'down', 20)}</button>${open ? body(it, i) : ''}</li>`; }).join('')}</ol>` : '<p class="erow__sum">還沒有動作，按「加動作」從清單選。</p>'}
       <p class="form-help" aria-live="polite" data-help></p>
+      ${P.id ? `<button class="btn btn--text sheet__del" type="button" data-routine-del="${P.id}">${icon('trash', 20)}刪除這張課表</button>` : ''}
       <div class="sheet__actions sheet__actions--split"><button class="btn btn--tonal" type="button" data-rt-add>${icon('add')}加動作</button><button class="btn" type="submit">儲存</button></div></form>`;
   };
   const itemMode = (it) => modeOfName(it.name, it.k);
@@ -2318,7 +2319,7 @@
     if (d.routineTemplate !== undefined) {
       TEMPLATE.forEach((r) => state.routines.push({ id: 'rt-' + uid(), name: r.name, demo: true, items: r.items.map(([n, sets, reps]) => ({ m: moveId(n), sets, reps, kg: null })) }));
       state.nextRid = state.routines[0].id;
-      save(); closeSheet(); render(); snack('已建立推、拉、腿三張課表，可以在「個人」修改', false);
+      save(); closeSheet(); render(); snack('已建立推、拉、腿三張課表，可以在「個人」的「日程與課表」修改', false);
     }
     if (d.routineNew !== undefined) routineEditor(null);
     if (d.routineEdit) routineEditor(d.routineEdit);
@@ -2335,7 +2336,7 @@
       if (await ask('刪除課表', `刪除「${esc(r.name)}」不會影響已經練過的重量紀錄。`, '刪除')) {
         if (nextRoutine() === r) state.nextRid = afterRoutine(r.id);
         state.routines = state.routines.filter((x) => x !== r);
-        pruneMoves(); save(); render(); snack(`已刪除「${r.name}」`, false);
+        pruneMoves(); save(); closeSheet(); render(); snack(`已刪除「${r.name}」`, false);
       }
     }
     if (d.rtOpen || d.rtSwap || d.rtMove || d.rtDel || d.rtAdd !== undefined) {
@@ -2476,49 +2477,59 @@
     brandBar();
     document.title = 'FitPlanner 首頁';
     const T = today(), any = state.logs.some((l) => l.date === T);
-    // 練到一半的訓練留在上面方便繼續，其他卡片放在餐點後面
-    return dashboard(T) + (state.training ? `<div class="quick">${trainCard()}</div>` : '') + mealRows(T)
+    // 訓練卡放圓環下面，不用捲到底才能開始；動作清單和「換一張」在「＋」裡
+    return dashboard(T) + `<div class="quick">${trainCard()}</div>` + mealRows(T)
       + (any ? '<p class="hint">點卡片可修改份數，長按可拖到別的餐次</p>' : '') + quickCards(T);
   };
 
+  // 日記的月曆平常只顯示一週。按箭頭換週時記在 ui.calDay，改選別天就回到那天的那一週
+  const calDay = () => (ui.calDay && ui.calFor === ui.diaryDate ? ui.calDay : ui.diaryDate);
+  const weekOf = (date) => { const a = parse(date); a.setDate(a.getDate() - (a.getDay() + 6) % 7); return Array.from({ length: 7 }, (_, i) => { const d = new Date(a); d.setDate(a.getDate() + i); return d; }); };
+  const setCalDay = (date) => { ui.calDay = date > today() ? today() : date; ui.calFor = ui.diaryDate; };
+  // 日記的一天總覽：一條一類，比首頁的圓環省一半高度
+  const daySum = (date) => {
+    const tg = dayTargets(date), t = eaten(date), had = sum(t), goal = dailyTotal(date), left = goal - had;
+    return `<section class="dsum" ${left < 0 ? 'data-over' : ''} aria-label="${date === today() ? '今日' : longDate(date)}份數總覽">
+      <p class="dsum__top"><b>${fmt(had)}</b><span>/ ${fmt(goal)} 份</span><em>${left < 0 ? `超過 ${fmt(-left)} 份` : left ? `還可吃 ${fmt(left)} 份` : '剛好吃完'}</em></p>
+      <ul class="six" aria-label="六大類，已吃和目標">${CATS.map((c) => { const e = t[c.id], g = tg[c.id] || 0; return `<li data-cat="${c.id}" ${e > g ? 'data-over' : ''}><i aria-hidden="true"><i style="--p: ${g ? Math.min(1, e / g) : e ? 1 : 0}"></i></i><span>${c.short.slice(0, 2)}</span><b>${fmt(e)}/${fmt(g)}</b></li>`; }).join('')}</ul>
+      ${state.showKcal ? `<p class="dash__kcal"><span>估算熱量</span><b>約 ${Math.round(dayKcal(date)).toLocaleString('zh-TW')}<small> / ${Math.round(planKcal(planFor(date))).toLocaleString('zh-TW')} kcal</small></b></p>` : ''}
+    </section>`;
+  };
   const pageDiary = () => {
     topbar(`<span class="tile__lead" aria-hidden="true">${icon('diary', 22)}</span><h1>日記</h1><a class="chip" href="#trends/food">${icon('chart', 18)}<span>趨勢</span></a>`);
     document.title = 'FitPlanner 日記';
-    const [y, mo] = ui.calMonth.split('-').map(Number);
-    const first = new Date(y, mo - 1, 1);
-    const startOffset = (first.getDay() + 6) % 7; // Monday first
-    const start = new Date(y, mo - 1, 1 - startOffset);
-    const t0 = today();
-    const cells = [];
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(start); d.setDate(start.getDate() + i);
-      const s = iso(d);
-      const had = sum(eaten(s)), goal = dailyTotal(s);
-      const has = state.logs.some((l) => l.date === s);
-      const met = has && goal && Math.abs(had - goal) <= goal * 0.1;
-      cells.push(`<td><button class="day ${d.getMonth() !== mo - 1 ? 'is-out' : ''} ${s === t0 ? 'is-today' : ''}" type="button" data-day="${s}" aria-pressed="${s === ui.diaryDate}" ${s > t0 ? 'disabled' : ''} aria-label="${longDate(s)}${has ? (met ? '，達標' : '，有紀錄未達標') : ''}">${d.getDate()}${has ? `<span class="day__mark ${met ? 'met' : 'off'}" aria-hidden="true"></span>` : ''}</button></td>`);
-      if (i >= 34 && d.getMonth() !== mo - 1 && (i + 1) % 7 === 0) break;
-    }
+    const t0 = today(), sel = ui.diaryDate, full = !!ui.calOpen;
+    const cell = (d, mo) => {
+      const s = iso(d), had = sum(eaten(s)), goal = dailyTotal(s), has = state.logs.some((l) => l.date === s), met = has && goal && Math.abs(had - goal) <= goal * 0.1;
+      return `<td><button class="day ${mo != null && d.getMonth() !== mo - 1 ? 'is-out' : ''} ${s === t0 ? 'is-today' : ''}" type="button" data-day="${s}" aria-pressed="${s === sel}" ${s > t0 ? 'disabled' : ''} aria-label="${longDate(s)}${has ? (met ? '，達標' : '，有紀錄未達標') : ''}">${d.getDate()}${has ? `<span class="day__mark ${met ? 'met' : 'off'}" aria-hidden="true"></span>` : ''}</button></td>`;
+    };
+    const week = weekOf(calDay());
+    const [y, mo] = (full ? ui.calMonth : calDay()).split('-').map(Number);
     const rows = [];
-    for (let i = 0; i < cells.length; i += 7) rows.push(`<tr>${cells.slice(i, i + 7).join('')}</tr>`);
-    const nextDisabled = `${y}-${String(mo).padStart(2, '0')}` >= t0.slice(0, 7);
-    const has = state.logs.some((l) => l.date === ui.diaryDate);
-    return `<section class="cal" aria-label="月曆">
+    if (full) {
+      const d = weekOf(`${y}-${String(mo).padStart(2, '0')}-01`)[0];
+      do { rows.push(Array.from({ length: 7 }, () => { const c = cell(d, mo); d.setDate(d.getDate() + 1); return c; })); } while (d.getMonth() === mo - 1);
+    } else rows.push(week.map((d) => cell(d)));
+    const nextDisabled = full ? ui.calMonth >= t0.slice(0, 7) : iso(week[6]) >= t0;
+    const has = state.logs.some((l) => l.date === sel), unit = full ? '個月' : '一週', step = full ? 'data-month' : 'data-cal-week';
+    return `<section class="cal" aria-label="${full ? '月曆' : '這一週'}">
         <div class="cal__head">
-          <button class="icon-btn" type="button" data-month="-1" aria-label="上個月">${icon('left')}</button>
+          <button class="icon-btn" type="button" ${step}="-1" aria-label="上${unit}">${icon('left')}</button>
           <h2>${y} 年 ${mo} 月</h2>
-          <button class="icon-btn" type="button" data-month="1" aria-label="下個月" ${nextDisabled ? 'disabled' : ''}>${icon('right')}</button>
+          <button class="icon-btn" type="button" ${step}="1" aria-label="下${unit}" ${nextDisabled ? 'disabled' : ''}>${icon('right')}</button>
         </div>
-        <table><thead><tr>${'一二三四五六日'.split('').map((d) => `<th scope="col">${d}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>
+        <table><thead><tr>${'一二三四五六日'.split('').map((d) => `<th scope="col">${d}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.join('')}</tr>`).join('')}</tbody></table>
+        <button class="btn btn--text cal__more" type="button" data-cal-open aria-expanded="${full}">${full ? '只看一週' : '展開整個月'}${icon(full ? 'up' : 'down', 18)}</button>
       </section>
-      <div class="legend"><span><i class="met"></i>總份數在目標 ±10% 內</span><span><i class="off"></i>有紀錄</span></div>
-      <div class="day-head"><h2 class="day-title">${ui.diaryDate === t0 ? '今天' : longDate(ui.diaryDate)}</h2>
+      ${full ? '<div class="legend"><span><i class="met"></i>總份數在目標 ±10% 內</span><span><i class="off"></i>有紀錄</span></div>' : ''}
+      <div class="day-head"><h2 class="day-title">${sel === t0 ? '今天' : `${shortDate(sel)} 週${WEEKDAYS[parse(sel).getDay()].slice(-1)}`}<button class="day-plan" type="button" data-pick-plan="${sel}" aria-label="這天的日程：${esc(planFor(sel).name)}${state.dayPlan[sel] ? '（單日更換）' : ''}，點一下更換"><span>${esc(planFor(sel).name)}</span>${icon('down', 18)}</button></h2>
         <span class="day-head__tools"><button class="chip" type="button" data-meal-view aria-label="顯示方式：${VIEWS[state.mealView]}，點一下換成${VIEWS[state.mealView === 'list' ? 'cards' : 'list']}">${icon(state.mealView === 'list' ? 'list' : 'grid', 18)}<span>${VIEWS[state.mealView]}</span></button>
-        <button class="chip" type="button" data-sort aria-label="排序：${SORTS[state.sort]}，點一下更換">${icon('sort', 18)}<span>${SORTS[state.sort]}</span></button></span></div>
-      ${dashboard(ui.diaryDate)}
-      ${quickCards(ui.diaryDate, true)}
-      <div class="day-memo">${memo(`${ui.diaryDate}|day`, ui.diaryDate === t0 ? '今天' : '這天', '寫下這天的狀況：運動、睡眠、外食、身體感覺')}</div>
-      ${has ? mealRows(ui.diaryDate) : `<div class="state">${icon('diary', 40)}<h2>這天沒有紀錄</h2><p>按下面餐次的「＋」可以補記到這一天。</p></div>${mealRows(ui.diaryDate)}`}`;
+        <button class="chip" type="button" data-sort aria-label="排序：${SORTS[state.sort]}，點一下更換">${icon('sort', 18)}<span>順序</span></button></span></div>
+      ${dailyTotal(sel) ? daySum(sel) : dashboard(sel)}
+      ${has ? '' : '<p class="hint">這天沒有紀錄，點餐次可以補記到這一天。</p>'}
+      ${mealRows(sel)}
+      <div class="quick-gap">${quickCards(sel, true)}</div>
+      <div class="day-memo">${memo(`${sel}|day`, sel === t0 ? '今天' : '這天', '寫下這天的狀況：運動、睡眠、外食、身體感覺')}</div>`;
   };
 
   const pageLibrary = () => {
@@ -2526,20 +2537,17 @@
       <button class="icon-btn" type="button" data-new-product aria-label="新增商品">${icon('add')}</button>`);
     document.title = 'FitPlanner 食品庫';
     return `<h2 class="list-head">我的組合餐</h2>
-      <ul class="list">${state.recipes.map((rc) => `<li class="split"><button class="tile" type="button" data-pick="recipe:${rc.id}">
+      <p class="list-note">點名稱可以修改或刪除，點「＋」記到今天。</p>
+      <ul class="list">${state.recipes.map((rc) => `<li class="split"><button class="tile" type="button" data-edit-recipe="${rc.id}" aria-label="編輯${esc(rc.name)}">
         <span class="tile__lead">${icon('recipe', 22)}</span>
         <span class="tile__txt"><span class="tile__title">${esc(rc.name)}</span><span class="tile__sub">${exText(recipeEx(rc))}</span></span>
-        <span class="tile__trail">${icon('add-circle')}</span></button>
-        <span class="split__acts"><button class="icon-btn" type="button" data-edit-recipe="${rc.id}" aria-label="編輯${esc(rc.name)}">${icon('edit', 22)}</button>
-        <button class="icon-btn" type="button" data-recipe-del="${rc.id}" aria-label="刪除${esc(rc.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
+        </button><button class="icon-btn" type="button" data-pick="recipe:${rc.id}" aria-label="記錄${esc(rc.name)}">${icon('add-circle')}</button></li>`).join('')}
         <li><button class="tile" type="button" data-new-recipe><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增組合餐</span><span class="tile__sub">例如自備便當：白飯、雞胸、青菜、油</span></span><span></span></button></li></ul>
       <h2 class="list-head">我的商品</h2>
-      <ul class="list">${state.products.map((p) => `<li class="split"><button class="tile" type="button" data-pick="product:${p.id}">
+      <ul class="list">${state.products.map((p) => `<li class="split"><button class="tile" type="button" data-edit-product="${p.id}" aria-label="編輯${esc(p.name)}">
         <span class="tile__lead">${esc(p.name.slice(0, 1))}</span>
         <span class="tile__txt"><span class="tile__title">${esc(p.name)}</span><span class="tile__sub">${productSub(p)}</span></span>
-        <span class="tile__trail">${icon('add-circle')}</span></button>
-        <span class="split__acts"><button class="icon-btn" type="button" data-edit-product="${p.id}" aria-label="編輯${esc(p.name)}">${icon('edit', 22)}</button>
-        <button class="icon-btn" type="button" data-product-del="${p.id}" aria-label="刪除${esc(p.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
+        </button><button class="icon-btn" type="button" data-pick="product:${p.id}" aria-label="記錄${esc(p.name)}">${icon('add-circle')}</button></li>`).join('')}
         <li><button class="tile" type="button" data-new-product><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增商品</span><span class="tile__sub">照包裝的營養標示填，自動換算份數</span></span><span></span></button></li></ul>
       <h2 class="list-head">代換標準</h2>
       <p class="list-note">依${FOOD_SOURCE}。點類別展開，點食材可以直接記錄。</p>
@@ -2562,39 +2570,56 @@
   const shortDate = (s) => { const d = parse(s); return s === today() ? '今天' : `${d.getMonth() + 1}/${d.getDate()}`; };
   const exText = (ex) => (Object.keys(ex).length ? Object.entries(ex).map(([c, s]) => `${CAT[c].short} ${fmt(s)}`).join('，') + ' 份' : '不到 0.5 份');
 
-  const pageProfile = () => {
+  // 個人：第一層只放入口，設定收進 #profile/plans、body、look、data、about
+  const linkTile = (ic, title, sub, href) => `<li><a class="tile" href="${href}"><span class="tile__lead">${icon(ic, 22)}</span><span class="tile__txt"><span class="tile__title">${title}</span><span class="tile__sub">${sub}</span></span><span class="tile__trail">${icon('right')}</span></a></li>`;
+  const pageProfile = (part) => {
+    const sub = { plans: ['日程與課表', partPlans], body: ['身高與目標', partBody], look: ['外觀與時間', partLook], data: ['資料備份', partData], about: ['關於', partAbout] }[part];
+    if (sub) {
+      topbar(`<a class="icon-btn" href="#profile" aria-label="返回個人">${icon('back')}</a><h1>${sub[0]}</h1>`);
+      document.title = `FitPlanner ${sub[0]}`;
+      return sub[1]();
+    }
     topbar(`<span class="tile__lead" aria-hidden="true">${icon('person', 22)}</span><h1>個人</h1>`);
     document.title = 'FitPlanner 個人';
-    const theme = document.documentElement.dataset.theme || 'system';
+    const w = latestWeight();
+    return `<h2 class="list-head">常看的</h2>
+      <ul class="list">
+        ${setTile('scale', '體重', w ? `最近 ${w.kg} kg，${shortDate(w.date)}，共 ${state.weights.length} 筆` : '還沒有紀錄', icon('right'), 'data-weight-open')}
+        ${linkTile('clock', '重量紀錄', '每個動作的重量、1RM 和總量', '#lifts')}
+        ${linkTile('table', '身體數值', '每週體重變化、BMI、體脂率', '#body')}
+        ${linkTile('workout', '肌群狀態', '看哪個部位最久沒練', '#muscles/profile')}
+      </ul>
+      <h2 class="list-head">設定</h2>
+      <ul class="list">
+        ${linkTile('event', '日程與課表', '日程範本、每週預設、訓練課表', '#profile/plans')}
+        ${linkTile('flag', '身高與目標', '身高、目標體重、喝水、每日指標、熱量', '#profile/body')}
+        ${linkTile('settings', '外觀與時間', '主題、強調色、一天從幾點算', '#profile/look')}
+        ${linkTile('download', '資料備份', '匯出、還原、匯入體重', '#profile/data')}
+        ${linkTile('info', '關於', '代換標準、使用引導', '#profile/about')}
+      </ul>`;
+  };
+  const partPlans = () => {
     const used = (id) => state.week.filter((w) => w === id).length;
-    const lastW = latestWeight();
-    const accent = currentAccent();
-    return `<h2 class="list-head">日程範本</h2>
-      <p class="list-note">營養師依一天的行程開不同的計畫，每個範本寫好每一餐各類幾份。</p>
+    return `<h2 class="list-head">每週預設</h2>
+      <div class="wkdays">${[1, 2, 3, 4, 5, 6, 0].map((i) => { const n = planById(state.week[i])?.name ?? state.plans[0].name; return `<button type="button" data-week="${i}" aria-label="${WEEKDAYS[i]}：${esc(n)}，點一下更換"><span>${WEEKDAYS[i].slice(-1)}</span><b>${esc(n.length > 2 ? n.replace(/日$/, '') : n)}</b></button>`; }).join('')}</div>
+      <h2 class="list-head">日程範本</h2>
       <ul class="list">${state.plans.map((p) => `<li><button class="tile" type="button" data-edit-plan="${p.id}">
         <span class="tile__lead">${esc(p.name.slice(0, 1))}</span>
-        <span class="tile__txt"><span class="tile__title">${planTitle(p)}</span><span class="tile__sub">${planSummary(p)}</span></span>
+        <span class="tile__txt"><span class="tile__title">${planTitle(p)}</span><span class="tile__sub">每日 ${fmt(planTotal(p))} 份</span></span>
         <span class="tile__trail">${used(p.id) ? `每週 ${used(p.id)} 天` : '未排入'}</span></button></li>`).join('')}
         <li><button class="tile" type="button" data-new-plan><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">新增日程範本</span><span class="tile__sub">從今天的日程複製一份再改</span></span><span></span></button></li></ul>
-      ${routineSection()}
-      <h2 class="list-head">每週預設</h2>
-      <ul class="list">${[1, 2, 3, 4, 5, 6, 0].map((i) => `<li><button class="tile tile--compact" type="button" data-week="${i}">
-        <span class="tile__lead tile__lead--day">${WEEKDAYS[i].slice(-1)}</span>
-        <span class="tile__txt"><span class="tile__title">${WEEKDAYS[i]}</span></span>
-        <span class="tile__trail">${esc(planById(state.week[i])?.name ?? state.plans[0].name)}</span></button></li>`).join('')}</ul>
-      <h2 class="list-head">身體與目標</h2>
-      <ul class="list">
-        ${setTile('scale', '體重', lastW ? `最近 ${lastW.kg} kg，${shortDate(lastW.date)}` : '還沒有紀錄', `${state.weights.length} 筆`, 'data-weight-open')}
-        <li><a class="tile" href="#body"><span class="tile__lead">${icon('table', 22)}</span><span class="tile__txt"><span class="tile__title">身體數值</span><span class="tile__sub">每週體重變化、BMI、體脂率</span></span><span class="tile__trail">${icon('right')}</span></a></li>
+      ${routineSection()}`;
+  };
+  const partBody = () => `<ul class="list">
         ${setTile('ruler', '身高', '算 BMI 用', state.body.height ? `${state.body.height} cm` : '未填', 'data-set-height')}
         ${setTile('flag', '目標體重', '營養師或自己設定的目標', state.body.target ? `${state.body.target} kg` : '未填', 'data-set-target')}
         ${setTile('water', '每日喝水目標', '首頁的喝水進度依這個計算', `${state.waterGoal} ml`, 'data-set-water-goal')}
-        ${setTile('info', '顯示估算熱量', '依食物代換表從份數換算，只是約略值', state.showKcal ? '開' : '關', `data-toggle-kcal aria-pressed="${state.showKcal}"`)}
         ${setTile('watch', '每日指標', activeMetrics().length ? activeMetrics().map((m) => m.name).join('、') : '睡眠、步數等手錶數值，可以自訂', `${activeMetrics().length} 個`, 'data-metrics-manage')}
-      </ul>
-      <h2 class="list-head">時間</h2>
-      <ul class="list">${setTile('clock', '一天從幾點開始算', '在這之前記的東西算前一天，適合吃宵夜或輪班', state.dayStart ? `凌晨 ${state.dayStart} 點` : '午夜 0 點', 'data-set-day-start')}</ul>
-      <h2 class="list-head">外觀</h2>
+        ${setTile('info', '顯示估算熱量', '依食物代換表從份數換算，只是約略值', state.showKcal ? '開' : '關', `data-toggle-kcal aria-pressed="${state.showKcal}"`)}
+      </ul>`;
+  const partLook = () => {
+    const theme = document.documentElement.dataset.theme || 'system', accent = currentAccent();
+    return `<h2 class="list-head">外觀</h2>
       <fieldset class="segbtn"><legend>主題</legend>
         <input type="radio" name="theme" id="th-system" value="system" ${theme === 'system' ? 'checked' : ''}><label for="th-system">跟隨系統</label>
         <input type="radio" name="theme" id="th-light" value="light" ${theme === 'light' ? 'checked' : ''}><label for="th-light">淺色</label>
@@ -2603,8 +2628,10 @@
       <fieldset class="swatches"><legend>強調色</legend>
         ${ACCENTS.map((a) => `<input type="radio" name="accent" id="ac-${a.id}" value="${a.id}" ${a.id === accent ? 'checked' : ''}><label for="ac-${a.id}" style="--h: ${a.hue}"><span class="swatch" aria-hidden="true"></span>${a.name}</label>`).join('')}
       </fieldset>
-      <h2 class="list-head">資料</h2>
-      <p class="list-note">紀錄只存在這個瀏覽器。換手機、清除瀏覽器資料之前，先匯出備份。</p>
+      <h2 class="list-head">時間</h2>
+      <ul class="list">${setTile('clock', '一天從幾點開始算', '在這之前記的東西算前一天，適合吃宵夜或輪班', state.dayStart ? `凌晨 ${state.dayStart} 點` : '午夜 0 點', 'data-set-day-start')}</ul>`;
+  };
+  const partData = () => `<p class="list-note">紀錄只存在這個瀏覽器。換手機、清除瀏覽器資料之前，先匯出備份。</p>
       <ul class="list">
         ${setTile('download', '匯出備份', '全部資料存成一個 JSON 檔，含照片', '', 'data-export-json')}
         ${setTile('table', '匯出紀錄表', '每一筆紀錄存成 CSV，可以用 Excel 開，給營養師看', '', 'data-export-csv')}
@@ -2612,11 +2639,12 @@
           <input class="visually-hidden" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel" data-import-weights></label></li>
         <li><label class="tile"><span class="tile__lead">${icon('upload', 22)}</span><span class="tile__txt"><span class="tile__title">從備份還原</span><span class="tile__sub">選之前匯出的 JSON 檔，會取代目前的資料</span></span><span></span>
           <input class="visually-hidden" type="file" accept="application/json,.json" data-import-json></label></li>
-        <li><div class="tile" role="group" aria-label="代換標準"><span class="tile__lead">${icon('info', 22)}</span><span class="tile__txt"><span class="tile__title">代換標準</span><span class="tile__sub">示範版本，待依營養師版本確認</span></span><span></span></div></li>
-        ${setTile('back', '重新看一次使用引導', '', '', 'data-onboard-again')}
         ${setTile('close', '清除並重設示範資料', '目前的紀錄、日程、照片都會不見', '', 'data-reset')}
       </ul>`;
-  };
+  const partAbout = () => `<ul class="list">
+        ${linkTile('library', '代換標準', `依${FOOD_SOURCE}`, '#library')}
+        ${setTile('back', '重新看一次使用引導', '', '', 'data-onboard-again')}
+      </ul>`;
 
   /* first-run guide: #welcome, four short steps, every step can be skipped */
   const STEPS = 4;
@@ -2668,11 +2696,36 @@
     const tabs = [['recent', '最近'], ['foods', '代換食材'], ['recipes', '組合餐'], ['products', '我的商品']];
     ui.addTab ||= recentItems().length ? 'recent' : 'foods'; // 記過東西就先開「最近」
     const got = groupLogs(state.logs.filter((l) => l.date === date && l.meal === meal));
-    const done = got.length ? `<div class="added"><p><b>已記 ${got.length} 樣</b><small>${esc(got.map((g) => itemName(g.logs[0])).join('、'))}</small></p><a class="btn btn--tonal btn--sm" href="#${date === today() ? 'home' : 'diary'}">完成</a></div>` : '';
-    return `${remainLine(date, meal)}${done}<div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
-        ${canScan ? `<button class="icon-btn" type="button" data-scan="search" aria-label="用相機掃條碼">${icon('barcode')}</button>` : ''}</div>
+    const back = date === today() ? 'home' : 'diary';
+    const bar = `<div class="tbar"><div class="tbar__in added"><p><b>${got.length ? `已記 ${got.length} 樣` : '這餐還沒記'}</b><small id="add-names">${got.length ? esc(got.map((g) => itemName(g.logs[0])).join('、')) : '點食物就可以加入'}</small><small id="add-left" hidden>${leftLine(date, meal)}</small></p>${got.length ? `<a class="btn" href="#${back}">完成</a>` : ''}</div></div>`;
+    return `<div class="addtop"><div class="search"><label class="search__field"><span class="visually-hidden">搜尋食品或輸入條碼</span>${icon('search')}<input id="q" type="search" autocomplete="off" placeholder="搜尋白飯、便當，或輸入條碼" value="${esc(ui.query)}"></label>
+        ${canScan ? `<button class="icon-btn" type="button" data-scan="search" aria-label="用相機掃條碼">${icon('barcode')}</button>` : ''}</div></div>
       <div class="tabbar" role="tablist" aria-label="食品來源">${tabs.map(([id, label]) => `<button type="button" role="tab" id="tab-${id}" aria-controls="add-results" aria-selected="${ui.addTab === id}" tabindex="${ui.addTab === id ? 0 : -1}" data-tab="${id}">${label}</button>`).join('')}</div>
-      <div id="add-results" role="tabpanel" aria-labelledby="tab-${ui.addTab}">${addResults()}</div>`;
+      <div id="add-results" role="tabpanel" aria-labelledby="tab-${ui.addTab}">${addResults()}</div>${bar}`;
+  };
+  // 還可吃的表格捲出畫面後，底部那條改寫還可吃幾份，挑食物時一直看得到
+  const leftLine = (date, meal) => {
+    const plan = planFor(date), own = meal && planMeal(plan, meal), day = remainOf(date);
+    const had = (c) => state.logs.reduce((n, l) => (l.date === date && l.meal === meal && l.cat === c ? n + l.s : n), 0);
+    const left = CATS.map((c) => [c.short.slice(0, 2), own ? (plan.meals[meal][c.id] || 0) - had(c.id) : day[c.id]]).filter(([, n]) => n > 0);
+    const who = own ? '這餐' : date === today() ? '今天' : '這天';
+    return left.length ? `${who}還可吃 ${left.map(([n, v]) => `${n} ${fmt(v)}`).join('、')}` : `${who}的份數都吃到了`;
+  };
+  const fitAddBar = () => {
+    const el = $('#add-left');
+    if (!el) return;
+    const table = $('#add-results .remain'), gone = !table || table.getBoundingClientRect().bottom < $('.addtop').getBoundingClientRect().bottom;
+    el.hidden = !gone; $('#add-names').hidden = gone;
+  };
+  window.addEventListener('scroll', fitAddBar, { passive: true });
+  // 換類別、換分頁或打字後清單會變短：捲到一半時回到清單開頭，免得看到空白
+  const drawAdd = () => {
+    const box = $('#add-results');
+    box.innerHTML = addResults();
+    const head = box.querySelector('.results-head, .state'), under = (box.querySelector('.catbar') || $('.addtop')).getBoundingClientRect().bottom;
+    const up = head ? head.getBoundingClientRect().top - under : 0;
+    if (up < 0) window.scrollBy(0, up);
+    fitAddBar();
   };
   // 這筆紀錄當時填的單位和數字。舊紀錄沒存 u、n，就從「2 顆」這種文字看出來
   const usedUnit = (l) => {
@@ -2717,47 +2770,52 @@
     };
     // 有關鍵字就搜全部來源（不管停在哪個分頁），免得自己存過的商品搜不到又重建一次
     const items = q ? [...src.foods(), ...src.recipes(), ...src.products()].sort((a, b) => a.r - b.r) : src[ui.addTab]();
-    if (!items.length && ui.addTab === 'recipes' && !q) return `<div class="state">${icon('recipe', 40)}<h2>還沒有組合餐</h2><p>把常吃的便當、早餐組合存起來，之後一次記完。</p><button class="btn btn--tonal" type="button" data-new-recipe>${icon('add')}新增組合餐</button></div>`;
+    if (!items.length && ui.addTab === 'recipes' && !q) return `${remainLine(route().b || today(), route().a)}<div class="state">${icon('recipe', 40)}<h2>還沒有組合餐</h2><p>把常吃的便當、早餐組合存起來，之後一次記完。</p><button class="btn btn--tonal" type="button" data-new-recipe>${icon('add')}新增組合餐</button></div>`;
     if (!items.length) {
-      if (ui.addTab === 'recent' && !q) return `<div class="state">${icon('diary', 40)}<h2>還沒有最近新增</h2><p>從代換食材或我的商品記過的東西，會出現在這裡。</p></div>`;
+      if (ui.addTab === 'recent' && !q) return `${remainLine(route().b || today(), route().a)}<div class="state">${icon('diary', 40)}<h2>還沒有最近新增</h2><p>從代換食材或我的商品記過的東西，會出現在這裡。</p></div>`;
       return `<div class="state">${icon('search', 40)}<h2>找不到「${esc(q)}」</h2><p>知道幾份就直接填；包裝上有營養標示，可以存成商品，下次直接選。</p>
         <div class="state__acts"><button class="btn" type="button" data-quick-add="${esc(q)}">${icon('add')}直接填份數</button><button class="btn btn--text" type="button" data-new-product>用營養標示新增</button></div></div>`;
     }
     const foods = !q && ui.addTab === 'foods';
     const chips = foods ? `<div class="catbar" role="group" aria-label="篩選類別">${[['', '全部'], ...CATS.map((c) => [c.id, c.short.slice(0, 2)])].map(([id, label]) => `<button class="chip" type="button" data-cat-filter="${id}" aria-pressed="${(ui.addCat || '') === id}">${label}</button>`).join('')}</div>` : '';
-    return `${chips}<h2 class="results-head">${q ? `搜尋結果（全部來源，${items.length} 項）` : ui.addTab === 'recent' ? '最近新增' : foods && ui.addCat ? `${CAT[ui.addCat].name}，${items.length} 項` : '全部'}</h2>
+    return `${chips}${q ? '' : remainLine(route().b || today(), route().a)}<h2 class="results-head">${q ? `搜尋結果（全部來源，${items.length} 項）` : ui.addTab === 'recent' ? '最近新增' : foods && ui.addCat ? `${CAT[ui.addCat].name}，${items.length} 項` : '全部'}</h2>
       <ul class="list">${items.map((it) => `<li><button class="tile" type="button" data-pick="${esc(it.key)}" ${it.nm ? `data-pick-name="${esc(it.nm)}"` : ''}>${it.lead}<span class="tile__txt"><span class="tile__title">${it.title}</span><span class="tile__sub">${it.sub}</span></span><span class="tile__trail">${icon('add-circle')}</span></button></li>`).join('')}</ul>`;
   };
 
   /* ---------- router ---------- */
   const route = () => {
     const [name, a, b] = (location.hash || '#home').slice(1).split('/');
-    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts', 'lift', 'muscles', 'body', 'trends'].includes(name) ? name : 'home', a, b };
+    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts', 'lift', 'muscles', 'body', 'trends', 'plan'].includes(name) ? name : 'home', a, b };
   };
   const render = (keepScroll = true) => {
     const r = route();
+    if (r.name === 'plan' && r.a !== 'new' && !planById(r.a)) { Object.assign(r, { name: 'profile', a: 'plans' }); ui.plan = null; history.replaceState(null, '', '#profile/plans'); }
     if (r.name === 'train' && !state.training) { r.name = 'home'; history.replaceState(null, '', '#home'); }
     const y = window.scrollY;
     let html = '';
     if (r.name === 'home') html = pageHome();
     if (r.name === 'diary') html = pageDiary();
     if (r.name === 'library') html = pageLibrary();
-    if (r.name === 'profile') html = pageProfile();
+    if (r.name === 'profile') html = pageProfile(r.a);
     if (r.name === 'add') html = pageAdd(hasSlot(r.a) ? r.a : defaultMeal(r.b || today()), r.b || today());
     if (r.name === 'welcome') html = pageWelcome();
     if (r.name === 'train') html = pageTrain();
     if (r.name === 'lifts') html = pageLifts();
     if (r.name === 'lift') html = pageLift(r.a, r.b);
+    if (r.name === 'plan') html = pagePlan(r.a);
     if (r.name === 'body') html = pageBody();
     if (r.name === 'trends') html = pageTrends();
     if (r.name === 'muscles') html = pageMuscles(r.a);
     $('#main').innerHTML = html;
-    $('#fab').hidden = r.name !== 'home';
     document.body.classList.toggle('is-onboarding', r.name === 'welcome');
     document.body.classList.toggle('is-training', r.name === 'train');
-    const navName = r.name === 'trends' ? 'diary' : ['lifts', 'body'].includes(r.name) || (r.name === 'lift' && r.b !== 'muscles') ? 'profile' : r.name === 'lift' ? 'home' : r.name === 'muscles' ? (r.a === 'profile' ? 'profile' : 'home') : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
+    document.body.classList.toggle('is-adding', r.name === 'add');
+    document.body.classList.toggle('is-planning', r.name === 'plan');
+    if (r.name === 'plan') updatePlanSums();
+    const navName = r.name === 'trends' ? 'diary' : ['lifts', 'body', 'plan'].includes(r.name) || (r.name === 'lift' && r.b !== 'muscles') ? 'profile' : r.name === 'lift' ? 'home' : r.name === 'muscles' ? (r.a === 'profile' ? 'profile' : 'home') : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
     $$('.navbar a').forEach((n) => { if (n.dataset.nav === navName) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current'); });
     if (keepScroll) window.scrollTo(0, y);
+    fitAddBar();
   };
   let lastRoute = '';
   window.addEventListener('hashchange', () => {
@@ -2766,6 +2824,7 @@
     render(false);
     window.scrollTo(0, 0);
     if (lastRoute && now !== lastRoute) $('#main').focus({ preventScroll: true });
+    if (lastRoute.startsWith('#plan/') && !now.startsWith('#plan/') && planDirty()) snack(`「${ui.plan.name || '日程'}」還沒儲存，再點進去可以接著改`, false);
     lastRoute = now;
   });
 
@@ -2828,7 +2887,9 @@
       <div class="sheet__actions"><button class="btn btn--text" value="cancel" type="submit">${cancelLabel}</button><button class="btn btn--text" value="ok" type="submit">${okLabel}</button></div>`;
     alertDlg.returnValue = '';
     alertDlg.showModal();
-    alertDlg.querySelector('input')?.focus();
+    const inp = alertDlg.querySelector('input');
+    // 打完按 Enter（手機鍵盤的「前往」）等於按確定；不攔的話瀏覽器會按到第一顆「取消」
+    if (inp) { inp.focus(); inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); alertDlg.querySelector('[value="ok"]').click(); } }); }
     alertDlg.addEventListener('close', () => resolve(alertDlg.returnValue === 'ok' ? (alertDlg.querySelector('input, select')?.value ?? true) : null), { once: true });
   });
 
@@ -3097,88 +3158,74 @@
     openSheet(`<h2 id="sheet-title">${date === today() ? '今天' : longDate(date).split('，')[0]}的日程</h2>
       <p class="sheet__sub">${WEEKDAYS[parse(date).getDay()]}預設是「${esc(planById(def)?.name ?? '')}」。在這裡換只影響這一天。</p>
       <ul class="list">${state.plans.map((p) => planTile(p, `data-set-plan="${date}|${p.id}"`, p.id === cur, p.id === def)).join('')}</ul>
-      <div class="sheet__actions"><a class="btn btn--text" href="#profile">編輯日程範本</a></div>`);
+      <div class="sheet__actions"><a class="btn btn--text" href="#profile/plans">編輯日程範本</a></div>`);
   };
   const weekSheet = (i) => openSheet(`<h2 id="sheet-title">每${WEEKDAYS[i]}</h2><p class="sheet__sub">之後每${WEEKDAYS[i]}都先套用這個日程，單日仍可以臨時換。</p>
     <ul class="list">${state.plans.map((p) => planTile(p, `data-set-week="${i}|${p.id}"`, p.id === state.week[i], false)).join('')}</ul>`);
-  /* plan editor: one card per meal, meals can be added, renamed, reordered and removed.
-     Edits live in ui.plan until 儲存, so 取消 (closing the sheet) leaves the plan untouched. */
-  const planEditor = (id) => {
-    const src = id ? planById(id) : { name: '新日程', order: [...planFor(today()).order], meals: planFor(today()).meals };
-    ui.plan = { id, name: src.name, order: src.order.filter(hasSlot), meals: JSON.parse(JSON.stringify(src.meals)), names: {}, fresh: {}, fat: { ...(src.fat || {}) } };
-    openSheet(planEditorHtml());
-    updatePlanSums();
+  /* 編輯日程：整頁 #plan/<id> 或 #plan/new。一餐一列，一次展開一餐。
+     改的內容放在 ui.plan，按儲存才寫進資料；用手勢離開時先留著，再打開可以接著改 */
+  const planOpen = (key) => {
+    if (!location.hash.startsWith('#plan/')) ui.planBack = location.hash || '#home';
+    location.hash = `#plan/${key}`;
   };
+  const planDraftKey = (P = ui.plan) => JSON.stringify([P.name, P.order, P.order.map((sid) => CATS.map((c) => P.meals[sid]?.[c.id] || 0)), P.names, P.fresh, ['pLow', 'pHigh', 'dLow'].map((k) => P.fat[k] || 0)]);
+  const planDirty = () => !!ui.plan && planDraftKey() !== ui.plan.was;
+  const planStart = (key) => {
+    const src = key === 'new' ? { name: '新日程', order: [...planFor(today()).order], meals: planFor(today()).meals } : planById(key);
+    const P = { key, name: src.name, order: src.order.filter(hasSlot), meals: JSON.parse(JSON.stringify(src.meals)), names: {}, fresh: {}, fat: { ...(src.fat || {}) }, fatOpen: false };
+    P.open = planTotal(P) ? null : P.order[0]; // 還沒填過就先打開第一餐
+    P.was = planDraftKey(P);
+    ui.plan = P;
+  };
+  const planLeave = () => { ui.plan = null; location.hash = ui.planBack || '#profile/plans'; render(false); };
   const draftName = (sid) => ui.plan.names[sid] ?? ui.plan.fresh[sid]?.name ?? slotName(sid);
   const draftIcon = (sid) => ui.plan.fresh[sid]?.icon ?? slot(sid).icon;
-  const planEditorHtml = () => {
-    const P = ui.plan, n = P.order.length;
-    const unused = Object.entries(state.slots).filter(([sid]) => !P.order.includes(sid)).map(([, s]) => s.name);
-    return `<form data-plan="${P.id || 'new'}">
-      <h2 id="sheet-title">${P.id ? '編輯日程' : '新增日程'}</h2><p class="sheet__sub">照營養師開的飲食計畫，決定這天有哪幾餐，再填每一餐各類幾份。空白是 0。</p>
-      <label class="field"><span>名稱 *</span><input name="name" type="text" autocomplete="off" required value="${esc(P.name)}"></label>
-      <ol class="pslots">${P.order.map((sid, i) => `<li><fieldset class="pslot" data-slot="${sid}">
-        <legend class="visually-hidden">${esc(draftName(sid))}</legend>
-        <div class="pslot__head">
-          <span class="pslot__icon">${icon(draftIcon(sid), 22)}</span>
-          <input class="pslot__name" name="slotname.${sid}" type="text" autocomplete="off" maxlength="8" value="${esc(draftName(sid))}" aria-label="第 ${i + 1} 餐的名稱" required>
-          <span class="pslot__sum" data-col="${sid}"></span>
-          <button class="icon-btn" type="button" data-slot-move="${i}|-1" aria-label="${esc(draftName(sid))}往前移" ${i === 0 ? 'disabled' : ''}>${icon('up', 20)}</button>
-          <button class="icon-btn" type="button" data-slot-move="${i}|1" aria-label="${esc(draftName(sid))}往後移" ${i === n - 1 ? 'disabled' : ''}>${icon('down', 20)}</button>
-          <button class="icon-btn" type="button" data-slot-del="${i}" aria-label="從這個日程移除${esc(draftName(sid))}" ${n <= 1 ? 'disabled' : ''}>${icon('close', 20)}</button>
-        </div>
-        <div class="pslot__grid">${CATS.map((c) => {
+  const pagePlan = (key) => {
+    if (ui.plan?.key !== key) planStart(key);
+    const P = ui.plan, n = P.order.length, title = key === 'new' ? '新增日程' : '編輯日程';
+    topbar(`<button class="icon-btn" type="button" data-plan-back aria-label="返回">${icon('back')}</button><h1>${title}</h1>${n > 1 ? '<button class="btn btn--text btn--sm" type="button" data-slot-order>調整順序</button>' : ''}`);
+    document.title = `FitPlanner ${title}`;
+    return `<form class="plan" data-plan="${key}" novalidate>
+      <label class="field"><span>名稱 *</span><input name="name" type="text" autocomplete="off" enterkeyhint="done" maxlength="12" value="${esc(P.name)}"></label>
+      <ol class="pslots">${P.order.map((sid) => {
+        const on = P.open === sid, nm = esc(draftName(sid));
+        return `<li class="pslot"><button class="pslot__head" type="button" data-slot-open="${sid}" aria-expanded="${on}">${icon(draftIcon(sid), 22)}<span class="pslot__txt"><b>${nm}</b>${on ? '' : `<small>${mealCats(P, sid)}</small>`}</span><span class="pslot__sum" data-col="${sid}"></span>${icon(on ? 'up' : 'down', 20)}</button>
+        ${on ? `<div class="pslot__grid">${CATS.map((c) => {
           const v = P.meals[sid]?.[c.id] || 0;
-          return `<label class="pcell" data-cat="${c.id}"><span>${c.short}</span><input name="${sid}.${c.id}" type="number" inputmode="decimal" min="0" step="0.5" value="${v ? fmt(v) : ''}" placeholder="0" aria-label="${esc(draftName(sid))}，${c.name}份數"></label>`;
+          return `<label class="pcell" data-cat="${c.id}"><span>${c.short}</span><input name="${sid}.${c.id}" type="number" inputmode="decimal" min="0" step="0.5" value="${v ? fmt(v) : ''}" placeholder="0" aria-label="${nm}，${c.name}份數"></label>`;
         }).join('')}</div>
-      </fieldset></li>`).join('')}</ol>
-      ${n < MAX_SLOTS ? `<div class="slot-add">
-        <label class="field"><span>新增餐次</span><input name="newslot" type="text" autocomplete="off" maxlength="8" list="slot-names" placeholder="例如：早點心、訓練後、宵夜"></label>
-        <datalist id="slot-names">${unused.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>
-        <button class="btn btn--tonal" type="button" data-slot-add>${icon('add')}加入</button>
-      </div>` : `<p class="list-note list-note--flush">一天最多 ${MAX_SLOTS} 餐。</p>`}
-      <div class="ptotal"><span>全天</span><span data-all></span></div>
-      <fieldset class="pfat">
-        <legend>脂肪等級（算熱量用，選填）</legend>
-        <p class="list-note list-note--flush">營養師有指定的話再填，沒填的豆魚蛋肉算中脂、乳品算全脂。</p>
-        <div class="field-grid field-grid--3">
-          <label class="field"><span>低脂豆魚蛋肉</span><input name="fat.pLow" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${P.fat.pLow ? fmt(P.fat.pLow) : ''}"></label>
-          <label class="field"><span>高脂豆魚蛋肉</span><input name="fat.pHigh" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${P.fat.pHigh ? fmt(P.fat.pHigh) : ''}"></label>
-          <label class="field"><span>低脂乳品</span><input name="fat.dLow" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${P.fat.dLow ? fmt(P.fat.dLow) : ''}"></label>
-        </div>
-        <p class="ptotal"><span>全天約</span><span data-kcal></span></p>
-      </fieldset>
-      <p class="list-note list-note--flush">改餐次名稱會套用到所有日程和過去的紀錄。只想在這個日程用別的名稱，就移除再新增一餐。</p>
-      <p class="form-help" aria-live="polite" data-help></p>
-      <div class="sheet__actions">${P.id && state.plans.length > 1 ? `<button class="btn btn--text" type="button" data-delete-plan="${P.id}">刪除日程</button>` : ''}<button class="btn" type="submit">儲存</button></div>
+        <div class="pslot__acts"><button class="btn btn--text" type="button" data-slot-name="${sid}">改名稱</button><button class="btn btn--text" type="button" data-slot-del="${sid}" ${n <= 1 ? 'disabled' : ''}>移除這餐</button></div>` : ''}</li>`;
+      }).join('')}</ol>
+      <ul class="list plan__more">
+        ${n < MAX_SLOTS ? setTile('add', '新增餐次', '例如早點心、訓練後、宵夜', '', 'data-slot-add') : ''}
+        ${setTile('info', '脂肪等級', '算熱量用，選填', icon(P.fatOpen ? 'up' : 'down'), `data-plan-fat aria-expanded="${P.fatOpen}"`)}
+      </ul>
+      ${P.fatOpen ? `<div class="pfat"><p class="list-note list-note--flush">營養師有指定的話再填，沒填的豆魚蛋肉算中脂、乳品算全脂。</p>
+        <div class="field-grid field-grid--3">${[['pLow', '低脂豆魚蛋肉'], ['pHigh', '高脂豆魚蛋肉'], ['dLow', '低脂乳品']].map(([k, l]) => `<label class="field"><span>${l}</span><input name="fat.${k}" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${P.fat[k] ? fmt(P.fat[k]) : ''}"></label>`).join('')}</div>
+        <p class="ptotal"><span>全天約</span><span data-kcal></span></p></div>` : ''}
+      ${key !== 'new' && state.plans.length > 1 ? `<button class="btn btn--text sheet__del" type="button" data-delete-plan="${key}">${icon('trash', 20)}刪除這個日程</button>` : ''}
+      <div class="tbar"><div class="tbar__in"><p class="form-help" role="alert" data-help></p><div class="plan__bar"><p><small>全天</small><b data-all></b></p><button class="btn" type="submit">儲存</button></div></div></div>
     </form>`;
   };
-  // copy what's typed in the sheet into ui.plan before re-rendering it
+  const slotOrderSheet = () => openSheet(`<h2 id="sheet-title">調整順序</h2><p class="sheet__sub">首頁和日記會照這個順序列出餐次。按「儲存」才會生效。</p>
+      <ul class="mlist">${ui.plan.order.map((sid, i, a) => `<li><span class="mlist__on"><b>${esc(draftName(sid))}</b></span><button class="icon-btn" type="button" data-slot-move="${i}|-1" aria-label="${esc(draftName(sid))}往前移" ${i ? '' : 'disabled'}>${icon('up')}</button><button class="icon-btn" type="button" data-slot-move="${i}|1" aria-label="${esc(draftName(sid))}往後移" ${i < a.length - 1 ? '' : 'disabled'}>${icon('down')}</button></li>`).join('')}</ul>
+      <div class="sheet__actions"><button class="btn" type="button" data-sheet-close>完成</button></div>`, true);
+  // 畫面上只有展開的那一餐有欄位，其他餐的份數留在 ui.plan
   const syncPlanDraft = (form) => {
-    const P = ui.plan;
+    const P = ui.plan, sid = P.open;
     P.name = form.name.value;
-    P.order.forEach((sid) => {
-      const nm = form[`slotname.${sid}`]?.value.trim();
-      if (nm != null) { if (P.fresh[sid]) P.fresh[sid].name = nm || P.fresh[sid].name; else if (nm && nm !== slotName(sid)) P.names[sid] = nm; else delete P.names[sid]; }
-    });
-    P.meals = readPlan(form);
-    P.fat = readFat(form);
+    if (sid && form[`${sid}.${CATS[0].id}`]) P.meals[sid] = Object.fromEntries(CATS.map((c) => [c.id, Math.max(0, half(parseFloat(form[`${sid}.${c.id}`].value) || 0))]).filter(([, v]) => v > 0));
+    if (form['fat.pLow']) P.fat = Object.fromEntries(['pLow', 'pHigh', 'dLow'].map((k) => [k, Math.max(0, half(parseFloat(form[`fat.${k}`].value) || 0))]).filter(([, v]) => v > 0));
   };
-  const readFat = (form) => Object.fromEntries(['pLow', 'pHigh', 'dLow'].map((k) => [k, Math.max(0, half(parseFloat(form[`fat.${k}`]?.value) || 0))]).filter(([, v]) => v > 0));
-  const rerenderPlan = (focusSel) => {
-    $('#sheet-body').innerHTML = planEditorHtml();
-    updatePlanSums();
-    (sheet.querySelector(focusSel) || sheet.querySelector('[name="newslot"]') || sheet.querySelector('[name="name"]'))?.focus();
-  };
-  const readPlan = (form) => Object.fromEntries(ui.plan.order.map((sid) => [sid, Object.fromEntries(CATS.map((c) => [c.id, Math.max(0, half(parseFloat(form[`${sid}.${c.id}`]?.value) || 0))]).filter(([, v]) => v > 0))]));
+  const rerenderPlan = (focusSel) => { render(); $(focusSel)?.focus({ preventScroll: true }); };
+  const planHelp = (msg) => { $('form[data-plan] [data-help]').textContent = msg; };
   const updatePlanSums = () => {
-    const form = sheet.querySelector('form[data-plan]');
-    if (!form) return;
-    const p = { order: ui.plan.order, meals: readPlan(form) };
-    ui.plan.order.forEach((sid) => { form.querySelector(`[data-col="${sid}"]`).textContent = `${fmt(planMeal(p, sid))} 份`; });
-    form.querySelector('[data-all]').textContent = CATS.map((c) => `${c.short} ${fmt(planCat(p, c.id))}`).join('，') + `，共 ${fmt(planTotal(p))} 份`;
-    p.fat = readFat(form);
-    form.querySelector('[data-kcal]').textContent = `${Math.round(planKcal(p)).toLocaleString('zh-TW')} kcal${fatOver(p) ? '（低脂、高脂份數超過總份數）' : ''}`;
+    const form = $('form[data-plan]'), P = ui.plan;
+    if (!form || !P) return;
+    P.order.forEach((sid) => { form.querySelector(`[data-col="${sid}"]`).textContent = `${fmt(planMeal(P, sid))} 份`; });
+    form.querySelector('[data-all]').textContent = `${fmt(planTotal(P))} 份`;
+    const k = form.querySelector('[data-kcal]');
+    if (k) k.textContent = `${Math.round(planKcal(P)).toLocaleString('zh-TW')} kcal${fatOver(P) ? '（低脂、高脂份數超過總份數）' : ''}`;
   };
   // 日程的目標熱量：豆魚蛋肉、乳品依營養師指定的脂肪等級份數，其餘用中脂、全脂
   const planKcal = (p) => CATS.reduce((a, c) => {
@@ -3218,7 +3265,8 @@
       </div>
       <div class="calc" data-recipe-sum></div>
       <p class="form-help" aria-live="polite" data-help></p>
-      <div class="sheet__actions">${R.id ? `<button class="btn btn--text" type="button" data-recipe-del="${R.id}">刪除</button>` : ''}<button class="btn" type="submit">儲存</button></div>
+      ${R.id ? `<button class="btn btn--text sheet__del" type="button" data-recipe-del="${R.id}">${icon('trash', 20)}刪除這個組合餐</button>` : ''}
+      <div class="sheet__actions"><button class="btn" type="submit">儲存</button></div>
     </form>`;
   };
   const syncRecipe = (form) => {
@@ -3267,7 +3315,8 @@
       <div class="field-grid">${CATS.map((c) => `<label class="field"><span>${c.short}（份）</span><input name="${c.id}" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${p?.ex[c.id] ? fmt(p.ex[c.id]) : ''}"></label>`).join('')}</div>
       <input type="hidden" name="estimated" value="${p?.estimated ? '1' : ''}">
       <p class="form-help" aria-live="polite" data-help></p>
-      <div class="sheet__actions">${p ? `<button class="btn btn--text" type="button" data-product-del="${p.id}">刪除</button>` : ''}<button class="btn" type="submit">${p ? '儲存' : '存到食品庫'}</button></div>
+      ${p ? `<button class="btn btn--text sheet__del" type="button" data-product-del="${p.id}">${icon('trash', 20)}刪除這個商品</button>` : ''}
+      <div class="sheet__actions"><button class="btn" type="submit">${p ? '儲存' : '存到食品庫'}</button></div>
     </form>`);
     if (barcode && !p) sheet.querySelector('[name="name"]').focus();
   };
@@ -3532,20 +3581,18 @@
       if (!name) { form.name.setAttribute('aria-invalid', ''); help.textContent = '請填日程名稱，例如「上班日」。'; form.name.focus(); return; }
       syncPlanDraft(form);
       const P = ui.plan;
-      const blank = P.order.find((sid) => !form[`slotname.${sid}`].value.trim());
-      if (blank) { help.textContent = '每一餐都要有名稱。'; form[`slotname.${blank}`].focus(); return; }
       const names = P.order.map(draftName);
       if (new Set(names).size !== names.length) { help.textContent = '有兩餐名稱一樣，請改成不同的名稱。'; return; }
-      const meals = P.meals;
+      const meals = Object.fromEntries(P.order.map((sid) => [sid, P.meals[sid] || {}]));
       if (!planTotal({ order: P.order, meals })) { help.textContent = '至少填一格份數。'; return; }
-      if (fatOver({ order: P.order, meals, fat: P.fat })) { help.textContent = '低脂加高脂的豆魚蛋肉，或低脂乳品，不能超過全天的份數。'; form['fat.pLow'].focus(); return; }
+      if (fatOver({ order: P.order, meals, fat: P.fat })) { help.textContent = '低脂加高脂的豆魚蛋肉，或低脂乳品，不能超過全天的份數。'; if (!P.fatOpen) { P.fatOpen = true; const msg = help.textContent; rerenderPlan('[name="fat.pLow"]'); planHelp(msg); } else form['fat.pLow'].focus(); return; }
       Object.entries(P.fresh).forEach(([sid, s]) => { if (P.order.includes(sid)) state.slots[sid] = { ...s }; });
       Object.entries(P.names).forEach(([sid, nm]) => { state.slots[sid].name = nm; });
       const order = [...P.order];
       const fat = P.fat;
       if (form.dataset.plan === 'new') state.plans.push({ id: 'pl-' + uid(), name, order, meals, fat });
       else { const pl = planById(form.dataset.plan); Object.assign(pl, { name, order, meals, fat }); delete pl.demo; }
-      save(); closeSheet(); render();
+      save(); planLeave();
       snack(`「${name}」已儲存`, false);
     }
     if (form.dataset.product) {
@@ -3571,14 +3618,14 @@
   document.addEventListener('input', (e) => {
     if (e.target.id === 'q') {
       ui.query = e.target.value;
-      $('#add-results').innerHTML = addResults();
+      drawAdd();
     }
     if (e.target.closest('form[data-qty]')) updateCalc();
     if (e.target.name === 'rtk') ui.pick.k = e.target.value;
     if (e.target.name === 'rtq') { $('#rt-chips').innerHTML = pickChips(e.target.value.trim()); e.target.form.querySelector('[data-help]').textContent = ''; }
     if (e.target.closest('form[data-interval]')) intervalTotal(e.target.form);
     if (e.target.closest('form[data-set]')) { if (e.target.name === 'rest') e.target.dataset.touched = '1'; else if (e.target.name === 'kg') linkRest(e.target.form); }
-    if (e.target.closest('form[data-plan]')) updatePlanSums();
+    if (e.target.closest('form[data-plan]')) { syncPlanDraft(e.target.form); updatePlanSums(); }
     if (e.target.closest('form[data-weight]')) updateBmi();
     if (e.target.closest('form[data-workout], form[data-finish]')) syncWorkout(e.target.closest('form'));
     if (e.target.closest('form[data-metric-def]')) syncMetricEditor(e.target.closest('form'));
@@ -3693,11 +3740,11 @@
       ui.addTab = d.tab;
       $$('.tabbar [role="tab"]').forEach((b) => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
       $('#add-results').setAttribute('aria-labelledby', t.id);
-      $('#add-results').innerHTML = addResults();
+      drawAdd();
     }
     if (d.catFilter !== undefined) {
       ui.addCat = d.catFilter || null;
-      $('#add-results').innerHTML = addResults();
+      drawAdd();
       $(`[data-cat-filter="${d.catFilter}"]`)?.focus();
     }
     if (d.pick) { const [kind, id, amount, unit] = d.pick.split(':'); qtySheet(kind, id, amount ? parseFloat(amount) : undefined, unit, d.pickName); }
@@ -3746,6 +3793,11 @@
       const [y, m] = ui.calMonth.split('-').map(Number);
       const nd = new Date(y, m - 1 + parseInt(d.month, 10), 1);
       ui.calMonth = iso(nd).slice(0, 7); render();
+    }
+    if (d.calWeek) { const a = parse(calDay()); a.setDate(a.getDate() + 7 * Number(d.calWeek)); setCalDay(iso(a)); render(); ($(`[data-cal-week="${d.calWeek}"]:not(:disabled)`) || $('[data-cal-week="-1"]'))?.focus(); }
+    if (d.calOpen !== undefined) {
+      if (ui.calOpen) { if (ui.diaryDate.slice(0, 7) === ui.calMonth) ui.calDay = null; else setCalDay(`${ui.calMonth}-01`); } else ui.calMonth = calDay().slice(0, 7);
+      ui.calOpen = !ui.calOpen; render(); $('[data-cal-open]')?.focus({ preventScroll: true });
     }
     if (d.day) { ui.diaryDate = d.day; render(); $(`[data-day="${d.day}"]`)?.focus(); }
     if (d.onboardGo) { ui.onboardStep = Math.max(0, Math.min(STEPS - 1, Number(d.onboardGo))); render(false); window.scrollTo(0, 0); $('#main').focus({ preventScroll: true }); }
@@ -3874,34 +3926,50 @@
       save(); closeSheet(); render();
       snack(`每${WEEKDAYS[i]}預設「${planById(id).name}」`, false);
     }
-    if (d.slotMove || d.slotDel || d.slotAdd !== undefined) {
-      const form = t.closest('form');
-      syncPlanDraft(form);
-      const P = ui.plan, help = form.querySelector('[data-help]');
-      if (d.slotMove) {
-        const [i, dir] = d.slotMove.split('|').map(Number), j = i + dir;
-        [P.order[i], P.order[j]] = [P.order[j], P.order[i]];
-        rerenderPlan(`[data-slot-move="${j}|${dir}"]:not(:disabled), [data-slot-move="${j}|${-dir}"]`);
-      }
-      if (d.slotDel) {
-        const i = Number(d.slotDel), gone = draftName(P.order[i]);
-        P.order.splice(i, 1);
-        rerenderPlan('[name="newslot"]');
-        sheet.querySelector('[data-help]').textContent = `已移除${gone}，按儲存才會生效。`;
-      }
-      if (d.slotAdd !== undefined) {
-        const nm = form.newslot.value.trim();
-        if (!nm) { help.textContent = '先輸入餐次名稱，例如「早點心」。'; form.newslot.focus(); return; }
-        if (P.order.some((sid) => draftName(sid) === nm)) { help.textContent = `這個日程已經有「${nm}」。`; form.newslot.focus(); return; }
-        const reuse = Object.keys(state.slots).find((sid) => state.slots[sid].name === nm && !P.order.includes(sid));
-        const sid = reuse || 's-' + uid();
-        if (!reuse) P.fresh[sid] = { name: nm, icon: guessIcon(nm) };
-        P.order.push(sid);
-        rerenderPlan(`[name="${sid}.grain"]`);
+    if (d.planBack !== undefined && (!planDirty() || await ask('放棄這次修改？', '日程改過的內容還沒儲存。', '放棄修改', '', '繼續編輯'))) planLeave();
+    if (d.slotOpen) {
+      const P = ui.plan, on = P.open === d.slotOpen;
+      P.open = on ? null : d.slotOpen;
+      rerenderPlan(`[data-slot-open="${d.slotOpen}"]`);
+      // 上面那一餐收起來後，剛展開的這餐可能跑到標題後面
+      const top = $(`[data-slot-open="${d.slotOpen}"]`).getBoundingClientRect().top - $('#topbar').getBoundingClientRect().bottom - 8;
+      if (!on && top < 0) window.scrollBy(0, top);
+    }
+    if (d.planFat !== undefined) { ui.plan.fatOpen = !ui.plan.fatOpen; rerenderPlan('[data-plan-fat]'); }
+    if (d.slotOrder !== undefined) slotOrderSheet();
+    if (d.slotMove) {
+      const P = ui.plan, [i, dir] = d.slotMove.split('|').map(Number), j = i + dir;
+      [P.order[i], P.order[j]] = [P.order[j], P.order[i]];
+      render(); slotOrderSheet();
+      sheet.querySelector(`[data-slot-move="${j}|${dir}"]:not(:disabled), [data-slot-move="${j}|${-dir}"]`)?.focus();
+    }
+    if (d.slotDel) {
+      const P = ui.plan, gone = draftName(d.slotDel);
+      P.order = P.order.filter((sid) => sid !== d.slotDel);
+      delete P.meals[d.slotDel]; delete P.names[d.slotDel]; delete P.fresh[d.slotDel]; P.open = null;
+      rerenderPlan('[data-slot-add]'); planHelp(`已移除${gone}，按儲存才會生效。`);
+    }
+    if (d.slotName || d.slotAdd !== undefined) {
+      const P = ui.plan, sid = d.slotName, unused = Object.entries(state.slots).filter(([x]) => !P.order.includes(x)).map(([, x]) => x.name);
+      const field = `<label class="field"><span>餐次名稱</span><input type="text" autocomplete="off" maxlength="8" value="${sid ? esc(draftName(sid)) : ''}" ${sid ? '' : 'list="slot-names" placeholder="例如：早點心"'}></label>${sid ? '' : `<datalist id="slot-names">${unused.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>`}`;
+      const v = sid ? await ask('改餐次名稱', '會套用到所有日程和過去的紀錄。只想在這個日程用別的名稱，就移除再新增一餐。', '套用', field) : await ask('新增餐次', '例如早點心、訓練後、宵夜。', '加入', field);
+      if (v == null || !ui.plan) return;
+      const nm = v.trim();
+      if (!nm) return planHelp('餐次要有名稱，例如「早點心」。');
+      if (P.order.some((x) => x !== sid && draftName(x) === nm)) return planHelp(`這個日程已經有「${nm}」。`);
+      if (sid) {
+        if (P.fresh[sid]) P.fresh[sid].name = nm; else if (nm !== slotName(sid)) P.names[sid] = nm; else delete P.names[sid];
+        rerenderPlan(`[data-slot-name="${sid}"]`);
+      } else {
+        const id = Object.keys(state.slots).find((x) => state.slots[x].name === nm && !P.order.includes(x)) || 's-' + uid();
+        if (!state.slots[id]) P.fresh[id] = { name: nm, icon: guessIcon(nm) };
+        P.order.push(id); P.meals[id] = {}; P.open = id;
+        rerenderPlan(`[name="${id}.${CATS[0].id}"]`);
+        $(`[data-slot-open="${id}"]`).scrollIntoView({ block: 'center' });
       }
     }
-    if (d.editPlan) planEditor(d.editPlan);
-    if (d.newPlan !== undefined) planEditor(null);
+    if (d.editPlan) planOpen(d.editPlan);
+    if (d.newPlan !== undefined) planOpen('new');
     if (d.deletePlan) {
       const p = planById(d.deletePlan);
       const ok = await ask('刪除日程', `排到「${esc(p.name)}」的日子會改用「${esc(state.plans.find((x) => x !== p).name)}」，已記的紀錄不受影響。`, '刪除');
@@ -3910,12 +3978,12 @@
         state.plans = state.plans.filter((x) => x !== p);
         state.week = state.week.map((w) => (w === p.id ? fallback : w));
         Object.keys(state.dayPlan).forEach((k) => { if (state.dayPlan[k] === p.id) delete state.dayPlan[k]; });
-        save(); closeSheet(); render(); snack(`已刪除「${p.name}」`, false);
+        save(); planLeave(); snack(`已刪除「${p.name}」`, false);
       }
     }
     if (d.reset !== undefined) {
       const ok = await ask('清除資料', '所有紀錄、目標和自訂商品都會重設成示範資料，兩份設計稿共用這份資料。', '清除');
-      if (ok) { state = migrate(seed()); save(); ui.diaryDate = today(); ui.onboardStep = 0; location.hash = '#welcome'; render(); }
+      if (ok) { state = migrate(seed()); ui.plan = null; save(); ui.diaryDate = today(); ui.onboardStep = 0; location.hash = '#welcome'; render(); }
     }
   });
 
@@ -3930,7 +3998,6 @@
       if (next) next.focus(); else e.target.blur();
       return;
     }
-    if (e.key === 'Enter' && e.target.name === 'newslot') { e.preventDefault(); sheet.querySelector('[data-slot-add]')?.click(); return; }
     const tab = e.target.closest?.('.tabbar [role="tab"]');
     if (!tab) return;
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;

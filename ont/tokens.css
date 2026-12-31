@@ -51,12 +51,12 @@
   --nav-h: calc(68px + max(16px, var(--safe-bottom)));
   --text-input: 1rem; --size-touch: 40px; --size-chip: 32px; --size-ring: 180px; --size-mini: 32px;
 }
-/* 大尺寸手機（iPhone 15 Pro Max 是 430 × 932）：字和按鈕放大一級 */
-@media (min-width: 400px) {
+/* 375 以上（目前所有 iPhone）：字和按鈕放大一級；更窄的手機維持小一級才放得下 */
+@media (min-width: 375px) {
   :root {
     --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2.5rem;
     --text-title: 1rem; --text-lead: 1rem; --text-section: 1.25rem; --text-display-s: 1.5rem; --text-display: 2.5rem;
-    --size-touch: 44px; --size-chip: 36px; --size-ring: 208px; --size-mini: 38px;
+    --size-touch: 44px; --size-chip: 36px; --size-ring: 208px; --size-mini: 34px;
   }
 }
 
