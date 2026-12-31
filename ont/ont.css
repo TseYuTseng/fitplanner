@@ -955,3 +955,4 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .tcal .is-next span { border-color: transparent; color: var(--color-muted); }
 .tcal .is-on button { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-accent-ink); }
 .tcal .is-now button { outline: 2px solid var(--color-ink); outline-offset: 1px; }
+.topbar .chip { margin-right: var(--space-xs); text-decoration: none; }
