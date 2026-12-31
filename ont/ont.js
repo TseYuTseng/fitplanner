@@ -1604,7 +1604,7 @@
       if (Math.round(S.w.kcal) !== w.kcal) { w.kcal = Math.round(S.w.kcal); w.src = 'watch'; delete w.level; }
     }
     save(); render();
-    if (S.only) liftSheet(S.only); else sessionSheet(s.id);
+    if (S.only) backToLift(S.only); else sessionSheet(s.id);
     snack('已儲存紀錄', false);
   };
   const deleteLift = async () => {
@@ -1612,7 +1612,7 @@
     if (!await ask('刪除這筆紀錄？', `${shortDate(s.date)} 的「${esc(moveName(S.only))}」會刪掉，沒辦法復原。${alone && s.rid ? '這次訓練只有這個動作，運動紀錄也會一起刪掉。' : ''}`, '刪除')) return;
     if (alone) removeSession(s.id); else s.items = s.items.filter((i) => i.m !== S.only);
     save(); render();
-    if (state.moves.some((m) => m.id === S.only)) liftSheet(S.only); else closeSheet();
+    backToLift(S.only);
     snack('已刪除這筆紀錄', false);
   };
 
@@ -1642,6 +1642,144 @@
       ${old.length ? `<h2 class="list-head">以前練過的動作</h2><p class="list-note">不在課表裡的動作，紀錄還是會留著。</p><ul class="irows">${old.map((m) => row(m.id)).join('')}</ul>` : ''}
       ${!r && !old.length ? `<div class="state">${icon('workout', 40)}<h2>還沒有重量紀錄</h2><p>先建立課表，練完就會記在這裡。</p><button class="btn" type="button" data-routine-setup>建立訓練課表</button></div>` : ''}`;
   };
+
+  /* 動作紀錄（#lift/動作）：估算 1RM、最重、訓練總量，全部由練完的紀錄算出來 */
+  const r1 = (n) => Math.round(n * 10) / 10, bigNum = (n) => Math.round(n).toLocaleString('zh-TW');
+  // Epley：重量 ×（1 + 次數 ÷ 30）。做 1 下就是那個重量；超過 10 下越來越不準，不估
+  const RM_MAX = 10, epley = (kg, n) => (!(kg > 0) || n > RM_MAX ? null : n === 1 ? kg : kg * (1 + n / 30));
+  // 近 7 天（含今天）的平均體重；沒量就用最近一次
+  const bodyKg = () => {
+    const l = state.weights.filter((w) => daysAgo(w.date) < 7 && w.date <= today()), z = latestWeight();
+    return l.length ? { kg: l.reduce((a, w) => a + w.kg, 0) / l.length, from: '近 7 天平均' } : z ? { kg: z.kg, from: `${shortDate(z.date)} 量的` } : null;
+  };
+  // 不能估 1RM 的動作：'help' 輔助器材（重量越重越輕鬆）、'body' 還要加上自己的體重
+  const loadKind = (m) => { const n = moveName(m); return n.includes('輔助') ? 'help' : CATALOG.get(n)?.e === 3 || /引體向上|撐體|伏地挺身|負重/.test(n) ? 'body' : ''; };
+  const LIFT_STATS = { rm: '估算 1RM', kg: '最重', vol: '訓練總量' };
+  const liftData = (m) => {
+    const kind = loadKind(m), mode = moveMode(m), rows = historyOf(m).reverse().map((x) => { // 舊的在前
+      const est = kind || mode ? [] : x.sets.map((y) => ({ ...y, rm: epley(y.kg, y.reps) })).filter((y) => y.rm).sort((a, b) => b.rm - a.rm);
+      return { ...x, kg: x.top, rm: est[0]?.rm ?? null, rmSet: est[0], reps: x.sets.reduce((a, y) => a + y.reps, 0), most: Math.max(...x.sets.map((y) => y.reps)), vol: x.sets.reduce((a, y) => a + (y.kg || 0) * y.reps, 0) };
+    });
+    const loaded = !mode && rows.some((x) => x.top > 0);
+    return { kind, mode, rows, loaded, has: { rm: loaded && rows.some((x) => x.rm), kg: loaded, vol: loaded && kind !== 'help' } };
+  };
+  const ticksOf = (lo, hi, min) => { const s = niceStep(hi - lo, min), a = Math.max(0, Math.floor(lo / s) * s), b = Math.max(a + s, Math.ceil(hi / s) * s); return Array.from({ length: Math.round((b - a) / s) + 1 }, (_, i) => tidyKg(a + i * s)); };
+  const SW = 366, SH = 178, SL = 42, ST = 22, SB = 26; // 圖的寬高和四邊留白
+  const statGrid = (ticks, y, f = String) => ticks.map((v) => `<line class="wchart__grid" x1="${SL}" x2="${SW}" y1="${y(v)}" y2="${y(v)}"/><text class="wchart__lab" x="${SL - 8}" y="${y(v) + 4}" text-anchor="end">${f(v)}</text>`).join('');
+  const statLine = (pts, name, unit) => {
+    const ticks = ticksOf(Math.min(...pts.map((p) => p.v)), Math.max(...pts.map((p) => p.v)), 4), lo = ticks[0], hi = ticks.at(-1), z = pts.at(-1), t0 = parse(pts[0].date), span = parse(z.date) - t0 || 1;
+    const y = (v) => ST + ((hi - v) / (hi - lo)) * (SH - ST - SB), x = (p) => SL + 14 + ((parse(p.date) - t0) / span) * (SW - SL - 36);
+    const mid = pts.slice(1, -1).find((p) => { const c = x(p); return c - x(pts[0]) > 90 && x(z) - c > 90; });
+    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" role="img" aria-label="${name}，${shortDate(pts[0].date)} ${r1(pts[0].v)} ${unit}，到 ${shortDate(z.date)} ${r1(z.v)} ${unit}">${statGrid(ticks, y)}
+      <polyline class="wchart__line" points="${pts.map((p) => `${x(p).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}"/>${pts.map((p) => `<circle class="wchart__dot" cx="${x(p).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${pts.length > 12 && p !== z ? 3 : 5}"/>`).join('')}
+      <text class="stat__val" x="${x(z)}" y="${y(z.v) - 11}" text-anchor="middle">${r1(z.v)}</text>${[pts[0], mid, z].filter(Boolean).map((p) => `<text class="wchart__lab" x="${x(p)}" y="${SH - 6}" text-anchor="middle">${shortDate(p.date)}</text>`).join('')}</svg>`;
+  };
+  const statCol = (x, w, top, base) => { const r = Math.min(4, Math.max(0, base - top) / 2); return `<path class="stat__bar" d="M${x} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${base}z"/>`; };
+  const statBars = (pts, name, unit) => {
+    const ticks = ticksOf(0, Math.max(...pts.map((p) => p.v)), 4), hi = ticks.at(-1), w = (SW - SL) / pts.length, z = pts.at(-1), y = (v) => ST + (1 - v / hi) * (SH - ST - SB);
+    const best = pts.reduce((a, p) => (p.v > a.v ? p : a)), at = (p) => pts.indexOf(p);
+    // 最高的那根和最後一根標數字；兩根相鄰又差不多高會疊在一起，就只標最後一根
+    const show = [z, ...(best !== z && (at(z) - at(best) > 1 || y(z.v) - y(best.v) > 14) ? [best] : [])];
+    return `<svg class="stat__svg" viewBox="0 0 ${SW} ${SH}" role="img" aria-label="每次的${name}：${pts.map((p) => `${shortDate(p.date)} ${bigNum(p.v)} ${unit}`).join('，')}">${statGrid(ticks, y, bigNum)}
+      ${pts.map((p, i) => { const c = SL + w * (i + 0.5); return `${statCol(c - 11, 22, y(p.v), y(0))}${show.includes(p) ? `<text class="stat__val" x="${c}" y="${y(p.v) - 7}" text-anchor="middle">${bigNum(p.v)}</text>` : ''}<text class="wchart__lab" x="${c}" y="${SH - 6}" text-anchor="middle">${shortDate(p.date)}</text>`; }).join('')}</svg>`;
+  };
+  const statCard = (title, big, sub, body = '') => `<section class="stat"><h2>${title}</h2><p class="stat__big">${big}</p><p class="stat__sub">${sub}</p>${body}</section>`;
+  const statRef = (t) => `<p class="stat__ref">${t}</p>`;
+  const than = (a, b, unit, f = r1) => { const d = f === r1 ? r1(r1(a) - r1(b)) : Math.round(a) - Math.round(b); return d ? `${d > 0 ? '多' : '少'} ${f === r1 ? Math.abs(d) : bigNum(Math.abs(d))} ${unit}` : '一樣'; };
+  const vs = (z, a, unit, f) => { const t = than(z.v, a.v, unit, f); return t === '一樣' ? `和 ${shortDate(a.date)} 一樣` : `比 ${shortDate(a.date)} ${t}`; };
+  const pageLift = (m, from) => {
+    const [href, label] = from === 'muscles' ? ['#muscles', '肌群狀態'] : from === 'muscles-profile' ? ['#muscles/profile', '肌群狀態'] : ['#lifts', '重量紀錄'], known = state.moves.some((x) => x.id === m);
+    const D = known ? liftData(m) : { rows: [], has: {} }, { rows, has } = D, z = rows.at(-1);
+    topbar(`<a class="icon-btn" href="${href}" aria-label="返回${label}">${icon('back')}</a><h1 class="lift__h">${known ? esc(moveName(m)) : '找不到這個動作'}</h1>${D.loaded ? `<button class="icon-btn" type="button" data-lift-info="${m}" aria-label="怎麼算的">${icon('info')}</button>` : ''}`);
+    document.title = `FitPlanner ${known ? moveName(m) : '重量紀錄'}`;
+    if (!known) return `<div class="state">${icon('workout', 40)}<h2>找不到這個動作</h2><p>紀錄可能已經刪掉了。</p><a class="btn" href="#lifts">看其他動作</a></div>`;
+    const past = `<button class="btn btn--text" type="button" data-lift-new="${m}">${icon('add', 20)}補記以前的</button>`;
+    if (!z) return `<div class="state">${icon('workout', 40)}<h2>還沒有紀錄</h2><p>練完會自動記在這裡，也可以先補記以前的。</p>${past}</div>`;
+    const stat = has[ui.liftStat] ? ui.liftStat : has.rm ? 'rm' : 'kg', unit = D.mode ? MODES[D.mode].unit : D.loaded ? 'kg' : '下';
+    // 自體重看單組最多幾下，秒數看最久，有氧看合計幾分鐘
+    const name = D.loaded ? LIFT_STATS[stat] : D.mode === 'min' ? '時間' : D.mode ? '最久' : '單組最多', val = (x) => (D.loaded ? x[stat] : D.mode ? x.top : x.most);
+    const all = rows.map((x) => ({ ...x, v: val(x) })).filter((x) => x.v != null), pts = all.slice(stat === 'vol' && D.loaded ? -7 : -20), c = pts.at(-1), prev = pts.at(-2), vol = D.loaded && stat === 'vol', num = vol ? bigNum : r1;
+    const why = !D.loaded || has.rm ? '' : D.kind === 'help' ? '輔助器材的重量越重越輕鬆，所以不算 1RM 和訓練總量。' : D.kind === 'body' ? '這個動作還要加上自己的體重，所以不估 1RM。' : `每組都超過 ${RM_MAX} 下，估出來的 1RM 不準，所以不顯示。`;
+    const sub = D.loaded && stat === 'rm' ? `最多能舉一下的重量${pts.length > 1 ? `，${vs(c, pts[0], unit)}` : ''}` : vol ? `重量 × 次數，每組加起來${prev ? `，${vs(c, prev, unit, bigNum)}` : ''}` : pts.length > 1 ? vs(c, pts[0], unit) : `${shortDate(c.date)} 第一次記錄`;
+    const body = bodyKg(), ratio = D.loaded && stat === 'rm' && CATALOG.get(moveName(m))?.fw === '槓鈴' && body;
+    const chart = pts.length > 1 ? (vol ? statBars : statLine)(pts, name, unit) : `<p class="stat__sub">再練一次，這裡就會出現變化圖。</p>`;
+    const note = c.sid !== z.sid ? statRef(`${shortDate(z.date)} 那次每組都超過 ${RM_MAX} 下，所以沒有估。`) : '';
+    const extra = ratio ? `<p class="stat__ratio"><span>和體重比</span><b>${(c.v / ratio.kg).toFixed(2)} 倍</b><small>體重用${ratio.from} ${r1(ratio.kg)} kg</small></p>`
+      : vol ? statRef(`${prev && c.v < prev.v && c.kg > prev.kg && c.reps < prev.reps ? `${shortDate(c.date)} 重量變重、次數變少，所以總量比較低，不代表退步。` : ''}只適合和同一個動作自己比。`) : '';
+    const best = (k) => rows.filter((x) => x[k] != null).reduce((a, x) => (x[k] > a[k] ? x : a)), li = (n, s, v) => `<li><span>${n}<small>${s}</small></span><b>${v}</b></li>`;
+    const bests = () => { const a = has.rm && best('rm'), b = best('kg'), v = has.vol && best('vol'); return `<h2 class="list-head">個人最佳</h2><ul class="wlist wlist--x lift__list lift__best">${a ? li('估算 1RM', `${shortDate(a.date)}，${a.rmSet.kg} kg 做 ${a.rmSet.reps} 下`, `約 ${r1(a.rm)} kg`) : ''}${li('最重', `${shortDate(b.date)}，做了 ${Math.max(...b.sets.filter((y) => y.kg === b.kg).map((y) => y.reps))} 下`, `${b.kg} kg`)}${v ? li('單次總量', `${shortDate(v.date)}，${v.sets.length} 組`, `${bigNum(v.vol)} kg`) : ''}</ul>`; };
+    const right = (x) => (!D.loaded ? (D.mode ? topText(m, x.top) : `${x.most} 下`) : stat === 'rm' ? (x.rm ? `約 ${r1(x.rm)} kg` : '沒有估') : vol ? `${bigNum(x.vol)} kg` : kgText(x.kg));
+    return `${D.loaded ? `<div class="chips lift__pick" role="group" aria-label="看哪個數值">${Object.entries(LIFT_STATS).map(([k, t]) => `<button class="chip" type="button" data-lift-stat="${k}" aria-pressed="${k === stat}" ${has[k] ? '' : 'disabled'}>${t}</button>`).join('')}</div>${why ? `<p class="list-note lift__why">${why}</p>` : ''}` : ''}
+      ${statCard(name, `${D.loaded && stat === 'rm' ? '約 ' : ''}${num(c.v)}<small> ${unit}</small>`, sub, chart + note + extra)}
+      ${D.loaded && D.kind !== 'help' ? bests() : ''}
+      <div class="head-row"><h2 class="list-head">每次紀錄</h2>${past}</div>
+      <ul class="wlist wlist--x lift__list">${[...rows].reverse().map((x) => `<li><span>${longDate(x.date).split('，')[0]}${x.date.slice(0, 4) === today().slice(0, 4) ? '' : `，${x.date.slice(0, 4)}`}<small>${setsText(x.sets, m)}</small></span><b>${right(x)}</b><button class="icon-btn" type="button" data-lift-edit="${x.sid}|${m}" aria-label="編輯 ${longDate(x.date).split('，')[0]} 的紀錄">${icon('edit', 20)}</button></li>`).join('')}</ul>`;
+  };
+  const liftInfo = (m) => {
+    const x = liftData(m).rows.filter((y) => y.rm).at(-1), s = x?.rmSet ?? { kg: 60, reps: 8, rm: epley(60, 8) };
+    openSheet(`<h2 id="sheet-title">估算 1RM 怎麼算？</h2><p class="sheet__sub">1RM 是最多能舉一下的重量。這裡是推算，不用真的去試。</p>
+      <p class="lift__form">重量 ×（1 + 次數 ÷ 30）</p><p class="sheet__sub">${s.reps === 1 ? `做 1 下就直接用那個重量：${s.kg} kg` : `${x ? '' : '例如 '}${s.kg} ×（1 + ${s.reps} ÷ 30）= 約 ${r1(s.rm)} kg`}</p>
+      <h3 class="sheet__h3">看的時候要知道</h3><ul class="minfo">
+      <li>每次取估出來最高的那一組。</li>
+      <li>超過 ${RM_MAX} 下就不估，因為會越來越不準。</li>
+      <li>還能多做好幾下就停的話，會估得偏低。</li>
+      <li>不同動作的準確度不同，看自己的變化就好。</li>
+      <li>「和體重比」只有槓鈴動作才會顯示。</li>
+      <li>訓練總量是重量 × 次數，每一組加起來。</li></ul>
+      <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>知道了</button></div>`, true);
+  };
+  // 訓練中用卡片看，不離開訓練畫面；其他地方開整頁
+  const openLift = (m) => {
+    const r = route();
+    if (r.name === 'train') return liftSheet(m);
+    closeSheet(); location.hash = `#lift/${m}${r.name === 'muscles' ? (r.a === 'profile' ? '/muscles-profile' : '/muscles') : ''}`;
+  };
+  // 改完或刪掉一筆之後，回到原本看紀錄的地方
+  const backToLift = (m) => {
+    if (route().name !== 'lift') return state.moves.some((x) => x.id === m) ? liftSheet(m) : closeSheet();
+    closeSheet();
+    if (!state.moves.some((x) => x.id === m)) location.hash = liftBack();
+  };
+  const liftBack = () => ({ muscles: '#muscles', 'muscles-profile': '#muscles/profile' })[route().b] ?? '#lifts';
+
+  /* 身體數值（#body）：每週體重變化、BMI */
+  const BMI_BANDS = [['過輕', 16, 18.5], ['正常', 18.5, 24], ['過重', 24, 27], ['肥胖', 27, 32]]; // 國健署成人標準；16 和 32 只是圖的兩端
+  const bmiBand = (v) => BMI_BANDS.find(([, , hi]) => v < hi) || BMI_BANDS.at(-1);
+  // 每 7 天一段的平均，[0] 是最近 7 天，沒量的是 null
+  const weekKgs = (n = 8) => Array.from({ length: n }, (_, i) => { const l = state.weights.filter((w) => w.date <= today() && Math.floor(daysAgo(w.date) / 7) === i); return l.length ? l.reduce((a, w) => a + w.kg, 0) / l.length : null; });
+  const pageBody = () => {
+    topbar(`<a class="icon-btn" href="#profile" aria-label="返回個人">${icon('back')}</a><h1>身體數值</h1><button class="icon-btn" type="button" data-body-info aria-label="怎麼算的">${icon('info')}</button>`);
+    document.title = 'FitPlanner 身體數值';
+    const W = weekKgs(), k = [4, 3, 2, 1].find((i) => W[i] != null), now = bodyKg(), addKg = `<button class="btn btn--tonal" type="button" data-weight-open>${icon('add', 20)}記體重</button>`;
+    let rateCard;
+    if (W[0] == null || !k) rateCard = statCard('每週體重變化', '還看不出來', W[0] == null ? '最近 7 天沒有量體重。' : '這週和前幾週都量過，才能比較。', `<div class="stat__act">${addKg}</div>`);
+    else {
+      const rate = ((W[0] - W[k]) / W[k] / k) * 100, flat = Math.abs(rate) < 0.05, kg = Math.abs(W[0] - W[k]) / k;
+      const p = W.slice(0, -1).map((v, i) => (v != null && W[i + 1] != null ? ((v - W[i + 1]) / W[i + 1]) * 100 : null)).reverse(), had = p.filter((v) => v != null);
+      const top = Math.max(0.5, ...had), low = Math.min(-0.5, ...had), step = top - low > 6 ? 2 : top - low > 3 ? 1 : 0.5, hi = Math.ceil(top / step) * step, lo = Math.min(-1, Math.floor(low / step) * step);
+      const PH = 150, y = (v) => 14 + ((hi - v) / (hi - lo)) * (PH - 14 - SB), w = (SW - SL) / 7, ticks = Array.from({ length: Math.round((hi - lo) / step) + 1 }, (_, i) => lo + i * step), sg = (v) => (v > 0 ? `+${v}` : String(v).replace('-', '−'));
+      const from = (i) => { const d = parse(today()); d.setDate(d.getDate() - (6 - i) * 7 - 6); return `${d.getMonth() + 1}/${d.getDate()}`; }; // 那一段的第一天
+      const chart = `<svg class="stat__svg" viewBox="0 0 ${SW} ${PH}" role="img" aria-label="近 7 週，每週和前一週比的百分比：${p.map((v, i) => `${from(i)} 起 ${v == null ? '沒有資料' : `${sg(r1(v))}%`}`).join('，')}">${ticks.map((v) => `${v ? `<line class="wchart__grid" x1="${SL}" x2="${SW}" y1="${y(v)}" y2="${y(v)}"/>` : ''}<text class="wchart__lab" x="${SL - 6}" y="${y(v) + 4}" text-anchor="end">${sg(v)}</text>`).join('')}
+        ${p.map((v, i) => { const c = SL + w * (i + 0.5); return `${v == null ? '' : `<rect class="stat__bar" x="${c - 11}" y="${Math.min(y(0), y(v))}" width="22" height="${Math.max(1, Math.abs(y(v) - y(0)))}" rx="2"/>`}${i % 2 ? '' : `<text class="wchart__lab" x="${c}" y="${PH - 6}" text-anchor="middle">${from(i)}</text>`}`; }).join('')}<line class="stat__zero" x1="${SL}" x2="${SW}" y1="${y(0)}" y2="${y(0)}"/></svg>`;
+      const gain = state.body.target && state.body.target > W[0];
+      rateCard = statCard('每週體重變化', flat ? '幾乎沒變' : `每週${rate < 0 ? '少' : '多'} ${Math.abs(rate).toFixed(1)}<small> %</small>`, flat ? `近 ${k} 週平均` : `近 ${k} 週平均，大約每週 ${kg < 0.1 ? kg.toFixed(2) : r1(kg)} kg`,
+        `${had.length ? chart : ''}${statRef(`${had.length ? '數字是和前一週比的百分比，沒量的那週會空著。' : ''}${gain ? '' : '參考：減重時，研究多建議每週少 0.5～1%，比較能保住肌肉。'}`)}`);
+    }
+    let bmiCard;
+    if (!state.body.height || !now) bmiCard = statCard('BMI', '還不能算', `還缺${[!state.body.height && '身高', !now && '體重'].filter(Boolean).join('和')}。`, `<div class="stat__act">${state.body.height ? '' : `<button class="btn btn--tonal" type="button" data-set-height>${icon('ruler', 20)}填身高</button>`}${now ? '' : addKg}</div>`);
+    else {
+      const v = bmiOf(now.kg), band = bmiBand(v), x = (n) => Math.min(0.99, Math.max(0.01, (n - 16) / 16));
+      bmiCard = statCard('BMI', `${v}<small> ${band[0]}範圍</small>`, `身高 ${state.body.height} cm，${now.from} ${r1(now.kg)} kg`,
+        `<div class="bmi" style="--x: ${x(v)}" aria-hidden="true"><span class="bmi__bar">${BMI_BANDS.map((b) => `<i class="${b === band ? 'is-on' : ''}" style="flex-grow: ${b[2] - b[1]}">${b[0]}</i>`).join('')}</span><em></em><span class="bmi__ax">${[18.5, 24, 27].map((n) => `<small style="--x: ${x(n)}">${n}</small>`).join('')}</span></div>${statRef('BMI 分不出肌肉和脂肪，有在重訓的人可能會偏高。範圍是國健署的成人標準。')}`);
+    }
+    return rateCard + bmiCard;
+  };
+  const bodyInfo = () => openSheet(`<h2 id="sheet-title">怎麼算的</h2><ul class="minfo">
+      <li>體重每天會上下跳，所以用每 7 天的平均來比。最近 7 天包含今天。</li>
+      <li>每週體重變化是最近 7 天和 4 週前比，再平均到每一週。資料不到 4 週，就用有的週數。</li>
+      <li>BMI 是體重（公斤）÷ 身高（公尺）÷ 身高（公尺）。</li>
+      <li>BMI 的範圍只適用 18 歲以上，懷孕時也不適用。</li></ul>
+      <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>知道了</button></div>`, true);
 
   /* 肌群狀態（#muscles）：每個部位多久沒練、最近 7 天做了幾組。全部由練完的紀錄算出來，不猜恢復程度。
      一個動作只算主要練的部位；有氧、間歇、伸展不算 */
@@ -1720,7 +1858,7 @@
           <span class="tile__txt"><span class="tile__title">${routineTitle(r)}${r === nextRoutine() ? ' <span class="badge">下次練</span>' : ''}</span><span class="tile__sub">${r.items.length} 個動作，${routineSets(r)} 組${routineLast(r)}</span></span><span></span></button>
         <span class="split__acts"><button class="icon-btn" type="button" data-routine-edit="${r.id}" aria-label="編輯${esc(r.name)}">${icon('edit', 22)}</button><button class="icon-btn" type="button" data-routine-del="${r.id}" aria-label="刪除${esc(r.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
         <li><button class="tile" type="button" ${state.routines.length ? 'data-routine-new' : 'data-routine-setup'}><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">${state.routines.length ? '新增課表' : '建立訓練課表'}</span><span class="tile__sub">${state.routines.length ? '張數不限，會排在最後一張後面' : '用三分化範本，或自己建'}</span></span><span></span></button></li>
-        ${state.routines.length || state.sessions.length ? `<li><a class="tile" href="#lifts"><span class="tile__lead">${icon('clock', 22)}</span><span class="tile__txt"><span class="tile__title">重量紀錄</span><span class="tile__sub">看每個動作以前用多重</span></span><span class="tile__trail">${icon('right')}</span></a></li><li><a class="tile" href="#muscles/profile"><span class="tile__lead">${icon('person', 22)}</span><span class="tile__txt"><span class="tile__title">肌群狀態</span><span class="tile__sub">看哪個部位最久沒練</span></span><span class="tile__trail">${icon('right')}</span></a></li>` : ''}</ul>`;
+        ${state.routines.length || state.sessions.length ? `<li><a class="tile" href="#lifts"><span class="tile__lead">${icon('clock', 22)}</span><span class="tile__txt"><span class="tile__title">重量紀錄</span><span class="tile__sub">每個動作的重量、1RM 和總量</span></span><span class="tile__trail">${icon('right')}</span></a></li><li><a class="tile" href="#muscles/profile"><span class="tile__lead">${icon('person', 22)}</span><span class="tile__txt"><span class="tile__title">肌群狀態</span><span class="tile__sub">看哪個部位最久沒練</span></span><span class="tile__trail">${icon('right')}</span></a></li>` : ''}</ul>`;
   const setupSheet = () => openSheet(`<h2 id="sheet-title">建立訓練課表</h2><p class="sheet__sub">課表會照順序輪流，不綁星期幾。之後都可以在「個人」修改。</p><ul class="list">
       <li><button class="tile" type="button" data-routine-template><span class="tile__lead">三</span><span class="tile__txt"><span class="tile__title">推／拉／腿</span><span class="tile__sub">三分化範本，每張 5～6 個動作，可以改</span></span><span class="tile__trail">${icon('right')}</span></button></li>
       <li><button class="tile" type="button" data-routine-new><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">自己建</span><span class="tile__sub">從一張空白課表開始</span></span><span class="tile__trail">${icon('right')}</span></button></li></ul>`, true);
@@ -1953,7 +2091,10 @@
     if (d.sessionOpen) sessionSheet(d.sessionOpen);
     if (d.sessionEdit) sessionEditor(d.sessionEdit);
     if (d.sessionDel) await deleteSession(d.sessionDel);
-    if (d.liftOpen) liftSheet(d.liftOpen);
+    if (d.liftOpen) openLift(d.liftOpen);
+    if (d.liftStat) { ui.liftStat = d.liftStat; render(); $(`[data-lift-stat="${d.liftStat}"]`)?.focus({ preventScroll: true }); }
+    if (d.liftInfo) liftInfo(d.liftInfo);
+    if (d.bodyInfo !== undefined) bodyInfo();
     if (d.liftNew) sessionEditor(null, d.liftNew);
     if (d.liftEdit) { const [sid, m] = d.liftEdit.split('|'); sessionEditor(sid, m); }
     if (d.liftDel !== undefined) await deleteLift();
@@ -2161,7 +2302,8 @@
         <span class="tile__trail">${esc(planById(state.week[i])?.name ?? state.plans[0].name)}</span></button></li>`).join('')}</ul>
       <h2 class="list-head">身體與目標</h2>
       <ul class="list">
-        ${setTile('scale', '體重', lastW ? `最近 ${lastW.kg} kg，${shortDate(lastW.date)}${bmiOf(lastW.kg) ? `，BMI ${bmiOf(lastW.kg)}` : ''}` : '還沒有紀錄', `${state.weights.length} 筆`, 'data-weight-open')}
+        ${setTile('scale', '體重', lastW ? `最近 ${lastW.kg} kg，${shortDate(lastW.date)}` : '還沒有紀錄', `${state.weights.length} 筆`, 'data-weight-open')}
+        <li><a class="tile" href="#body"><span class="tile__lead">${icon('table', 22)}</span><span class="tile__txt"><span class="tile__title">身體數值</span><span class="tile__sub">每週體重變化、BMI</span></span><span class="tile__trail">${icon('right')}</span></a></li>
         ${setTile('ruler', '身高', '算 BMI 用', state.body.height ? `${state.body.height} cm` : '未填', 'data-set-height')}
         ${setTile('flag', '目標體重', '營養師或自己設定的目標', state.body.target ? `${state.body.target} kg` : '未填', 'data-set-target')}
         ${setTile('water', '每日喝水目標', '首頁的喝水進度依這個計算', `${state.waterGoal} ml`, 'data-set-water-goal')}
@@ -2306,7 +2448,7 @@
   /* ---------- router ---------- */
   const route = () => {
     const [name, a, b] = (location.hash || '#home').slice(1).split('/');
-    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts', 'muscles'].includes(name) ? name : 'home', a, b };
+    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts', 'lift', 'muscles', 'body'].includes(name) ? name : 'home', a, b };
   };
   const render = (keepScroll = true) => {
     const r = route();
@@ -2321,12 +2463,14 @@
     if (r.name === 'welcome') html = pageWelcome();
     if (r.name === 'train') html = pageTrain();
     if (r.name === 'lifts') html = pageLifts();
+    if (r.name === 'lift') html = pageLift(r.a, r.b);
+    if (r.name === 'body') html = pageBody();
     if (r.name === 'muscles') html = pageMuscles(r.a);
     $('#main').innerHTML = html;
     $('#fab').hidden = r.name !== 'home';
     document.body.classList.toggle('is-onboarding', r.name === 'welcome');
     document.body.classList.toggle('is-training', r.name === 'train');
-    const navName = r.name === 'lifts' ? 'profile' : r.name === 'muscles' ? (r.a === 'profile' ? 'profile' : 'home') : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
+    const navName = ['lifts', 'body'].includes(r.name) || (r.name === 'lift' && r.b !== 'muscles') ? 'profile' : r.name === 'lift' ? 'home' : r.name === 'muscles' ? (r.a === 'profile' ? 'profile' : 'home') : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
     $$('.navbar a').forEach((n) => { if (n.dataset.nav === navName) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current'); });
     if (keepScroll) window.scrollTo(0, y);
   };
