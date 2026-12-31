@@ -1183,6 +1183,18 @@
     beginTraining(r);
   };
 
+  // 首頁「下次訓練」的動作清單：先列 3 個，其餘點開才看。重量和按「開始」後帶入的一樣
+  const LIST_FEW = 3;
+  const nextMoves = (r) => {
+    const n = r.items.length, all = n <= LIST_FEW || !!ui.movesOpen;
+    const load = (i) => {
+      const k = moveMode(i.m), kg = Math.max(...planSets(i).map((x) => x.kg ?? -1));
+      if (k) return `，<b>${esc(i.reps)} ${MODES[k].unit}</b>`;
+      return kg < 0 ? '' : `，<b>${kgText(kg)}</b>`;
+    };
+    return `<ol class="tlist" id="next-moves">${r.items.slice(0, all ? n : LIST_FEW).map((i) => `<li><span>${esc(moveName(i.m))}</span><span>${i.sets} 組${load(i)}</span></li>`).join('')}</ol>
+      ${n > LIST_FEW ? `<button class="btn btn--text tlist__more" type="button" data-next-moves aria-expanded="${all}" aria-controls="next-moves">${all ? '收起' : `看全部 ${n} 個動作`}${icon(all ? 'up' : 'down', 18)}</button>` : ''}`;
+  };
   const trainCard = () => {
     const T = state.training;
     const card = (head, name, sub, btn, bar = '') => `<section class="tcard" aria-label="訓練"><div class="tcard__txt"><span class="qcard__head">${icon('workout', 20)}${head}</span><b>${name}</b><span class="tcard__sub">${sub}</span></div>${btn}${bar}</section>`;
@@ -1196,7 +1208,7 @@
       const min = state.workouts.find((w) => w.sid === did.id)?.min;
       return card('今天練完了', esc(did.name), `${sessionSets(did)} 組${min ? `，${min} 分` : ''}。下次輪到「${esc(nx.name)}」`, `<div class="tcard__acts"><button class="btn btn--tonal" type="button" data-session-open="${did.id}">看明細</button><button class="btn btn--text" type="button" data-train-pick>再練一張</button></div>`);
     }
-    return card('下次訓練', esc(nx.name), `${nx.items.length} 個動作，${routineSets(nx)} 組${routineLast(nx)}`, `<div class="tcard__acts"><button class="btn" type="button" data-train-start="${nx.id}">開始</button>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-train-pick>換一張</button>' : ''}</div>`);
+    return card('下次訓練', esc(nx.name), `${routineSets(nx)} 組${routineLast(nx)}`, `<div class="tcard__acts"><button class="btn" type="button" data-train-start="${nx.id}">開始</button>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-train-pick>換一張</button>' : ''}</div>`, nextMoves(nx));
   };
   const routineLast = (r) => { const s = sessionsDesc().find((x) => x.rid === r.id); return s ? `，上次 ${shortDate(s.date)}` : '，還沒練過'; };
 
@@ -1382,18 +1394,20 @@
     syncClock();
     if (T.clock?.kind === 'run') { $('#topbar').querySelector('[data-train-swap]').remove(); return pageClock(T.clock); }
     const minCell = (x, i, j, m) => { const ks = extrasOf(m); return ks.length || cardioText(x) ? `<button class="set__val" type="button" data-set-edit="${i}|${j}" aria-label="第 ${j + 1} 組${cardioText(x) || `${EXTRA[ks[0]][0]}未填`}，點一下修改"><small>${cardioText(x) || `填${EXTRA[ks[0]][0]}`}</small></button>` : '<span></span>'; };
-    const setRow = (x, i, j, m) => `<li class="set ${x.done ? 'is-done' : ''}"><span class="set__n">第 ${j + 1} 組</span>
+    // 上次同一組的數字；上次組數比較少就寫沒做，第一次練的動作不顯示
+    const wasText = (p, m) => (!p ? '上次沒做' : `上次 ${!moveMode(m) && p.kg ? `${p.kg}×${p.reps}` : `${p.kg ? `${p.kg} kg ` : ''}${amount(p, m)}`}`);
+    const setRow = (x, i, j, m, last) => `<li class="set ${last ? 'set--was' : ''} ${x.done ? 'is-done' : ''}"><span class="set__n">第 ${j + 1} 組${last ? `<small>${wasText(last.sets[j], m)}</small>` : ''}</span>
         ${moveMode(m) === 'min' ? minCell(x, i, j, m) : `<button class="set__val" type="button" data-set-edit="${i}|${j}" aria-label="第 ${j + 1} 組重量，${kgText(x.kg)}，點一下修改">${x.kg ? `${x.kg} <small>kg</small>` : `<small>${x.kg == null ? '填重量' : '自體重'}</small>`}</button>`}
         <button class="set__val" type="button" data-set-edit="${i}|${j}" aria-label="第 ${j + 1} 組${MODES[moveMode(m)].what}，${amount(x, m)}，點一下修改">${x.reps} <small>${MODES[moveMode(m)].unit}</small></button>
         <button class="set__ok" type="button" data-set-ok="${i}|${j}" aria-pressed="${x.done}" aria-label="第 ${j + 1} 組完成">${icon('check', 22)}</button></li>`;
     const row = (it, i) => {
       const open = T.open === i, fin = isFinished(it), dn = doneOf(it), last = historyOf(it.m)[0];
       const was = it.sets.filter((x) => x.done);
-      const sub = it.skip ? '今天跳過' : fin ? setsText(was, it.m) : `${open || !last ? `目標 ${esc(it.reps)} ${MODES[moveMode(it.m)].unit}${last ? '，' : ''}` : ''}${last ? `上次 ${setsText(last.sets, it.m)}` : ''}`;
+      const sub = it.skip ? '今天跳過' : fin ? setsText(was, it.m) : `目標 ${esc(it.reps)} ${MODES[moveMode(it.m)].unit}${last && !open ? `，上次 ${topText(it.m, last.top)}` : ''}`;
       return `<li class="ex ${fin ? 'is-done' : ''}"><button class="ex__head" type="button" data-ex-open="${i}" aria-expanded="${open}">
           <span><span class="ex__name">${esc(moveName(it.m))}</span><span class="ex__sub">${sub}</span></span>
           <span class="ex__count">${dn} / ${it.skip ? dn : it.sets.length} 組</span>${icon(open ? 'up' : fin && !it.skip ? 'check' : 'down', 22)}</button>
-        ${open ? `${it.skip ? '' : `<ol class="sets">${it.sets.map((x, j) => setRow(x, i, j, it.m)).join('')}</ol>`}
+        ${open ? `${it.skip ? '' : `<ol class="sets">${it.sets.map((x, j) => setRow(x, i, j, it.m, last)).join('')}</ol>`}
           ${moveMode(it.m) === 'sec' && !fin ? `<div class="ex__cd"><button class="btn btn--tonal btn--wide" type="button" data-interval-open="${i}">${icon('clock', 20)}倒數計時</button></div>` : ''}
           <div class="ex__acts"><button class="btn btn--text" type="button" data-lift-open="${it.m}">過去紀錄</button>${it.skip ? '' : `<button class="btn btn--text" type="button" data-set-add="${i}" ${it.sets.length >= MAX_SETS ? 'disabled' : ''}>加一組</button><button class="btn btn--text" type="button" data-move-swap="${i}">換動作</button>`}<button class="btn btn--text" type="button" data-ex-skip="${i}">${it.skip ? '還是要練' : '今天跳過'}</button></div>` : ''}</li>`;
     };
@@ -1631,31 +1645,39 @@
   const orderSheet = () => openSheet(`<h2 id="sheet-title">調整順序</h2><p class="sheet__sub">練完一張就輪到下一張，最後一張練完回到第一張。</p>
       <ul class="mlist">${state.routines.map((r, i) => `<li><span class="mlist__on"><b>${esc(r.name)}</b></span><button class="icon-btn" type="button" data-routine-move="${i}|-1" aria-label="${esc(r.name)}往前移" ${i ? '' : 'disabled'}>${icon('up')}</button><button class="icon-btn" type="button" data-routine-move="${i}|1" aria-label="${esc(r.name)}往後移" ${i < state.routines.length - 1 ? '' : 'disabled'}>${icon('down')}</button></li>`).join('')}</ul>
       <div class="sheet__actions"><button class="btn" type="button" data-sheet-close>完成</button></div>`, true);
-  // 編輯中的內容放在 ui.rt，按儲存才寫進資料
+  // 編輯中的內容放在 ui.rt，按儲存才寫進資料。open 是展開的那一行，一次只開一個
   const routineEditor = (id) => {
     const r = id && routineById(id);
-    ui.rt = r ? { id, name: r.name, items: r.items.map((i) => ({ ...i, name: moveName(i.m), kg0: i.kg ?? null })) } : { id: null, name: '', items: [{ name: '', sets: 3, reps: '10', kg: null }] };
+    ui.rt = r ? { id, name: r.name, open: -1, items: r.items.map((i) => ({ ...i, name: moveName(i.m), kg0: i.kg ?? null })) } : { id: null, name: '', open: -1, items: [] };
     ui.rt0 = routineDraft();
     openSheet(routineEditorHtml(), !!r);
+  };
+  // 練過的動作會帶入上次的重量，除非這裡改過；行上就寫實際會用的那個
+  const lastTop = (it) => { const m = state.moves.find((x) => x.name === it.name)?.id ?? it.m; return m && moveMode(m) !== 'min' ? historyOf(m)[0]?.sets[0]?.kg ?? null : null; };
+  const usesLast = (it) => lastTop(it) != null && !it.fix && (it.kg ?? null) === (it.kg0 ?? null);
+  const rowText = (it) => {
+    const k = itemMode(it), kg = usesLast(it) && (!k || lastTop(it)) ? `，上次 ${kgText(lastTop(it))}` : it.kg == null ? (k ? '' : '，重量之後填') : k && !it.kg ? '' : `，${k ? '加重 ' : ''}${kgText(it.kg)}`;
+    return `${esc(it.sets || '？')} 組，${esc(normReps(it.reps, k) || it.reps || '？')} ${MODES[k].unit}${k === 'min' ? '' : kg}`;
   };
   const routineEditorHtml = () => {
     const P = ui.rt, n = P.items.length;
     const cell = (label, name, v, attrs) => `<label class="pcell pcell--plain"><span>${label}</span><input name="${name}" value="${esc(v ?? '')}" autocomplete="off" ${attrs}></label>`;
-    return `<form data-routine novalidate><h2 id="sheet-title">${P.id ? '編輯課表' : '新增課表'}</h2><p class="sheet__sub">重量平常會自動帶入上次用的。在這裡改了，下次就用新的重量。</p>
-      <label class="field"><span>名稱 *</span><input name="name" type="text" autocomplete="off" maxlength="12" enterkeyhint="next" value="${esc(P.name)}" placeholder="例如：拉、胸背"></label>
-      <ol class="pslots">${P.items.map((it, i) => `<li><fieldset class="pslot"><legend class="visually-hidden">第 ${i + 1} 個動作</legend><div class="pslot__head">
-          <input class="pslot__name" name="move.${i}" type="text" enterkeyhint="next" autocomplete="off" maxlength="20" list="move-names" value="${esc(it.name)}" placeholder="動作名稱" aria-label="第 ${i + 1} 個動作的名稱">
-          <button class="icon-btn" type="button" data-rt-move="${i}|-1" aria-label="往前移" ${i ? '' : 'disabled'}>${icon('up', 20)}</button><button class="icon-btn" type="button" data-rt-move="${i}|1" aria-label="往後移" ${i < n - 1 ? '' : 'disabled'}>${icon('down', 20)}</button>
-          <button class="icon-btn" type="button" data-rt-del="${i}" aria-label="刪除${esc(it.name || `第 ${i + 1} 個動作`)}" ${n > 1 ? '' : 'disabled'}>${icon('trash', 20)}</button></div>
-        <div class="pslot__grid">${cell('組數', `sets.${i}`, it.sets, 'type="number" inputmode="numeric"')}${cell(MODES[itemMode(it)].what, `reps.${i}`, it.reps, `type="text" maxlength="9" placeholder="${itemMode(it) ? MODES[itemMode(it)].reps : '8～10'}"`)}${itemMode(it) === 'min' ? '' : cell(itemMode(it) ? '加重 kg' : '重量 kg', `kg.${i}`, it.kg, `type="number" step="any" inputmode="decimal" placeholder="${itemMode(it) ? '可不填' : '之後填'}"`)}</div></fieldset></li>`).join('')}</ol>
-      <datalist id="move-names">${state.moves.map((m) => `<option value="${esc(m.name)}"></option>`).join('')}</datalist>
+    const body = (it, i) => { const k = itemMode(it); return `<div class="erow__body"><div class="pslot__grid">${cell('組數', `sets.${i}`, it.sets, 'type="number" inputmode="numeric"')}${cell(MODES[k].what, `reps.${i}`, it.reps, `type="text" maxlength="9" placeholder="${k ? MODES[k].reps : '8～10'}"`)}${k === 'min' ? '' : cell(k ? '加重 kg' : '重量 kg', `kg.${i}`, it.kg, `type="number" step="any" inputmode="decimal" placeholder="${k ? '可不填' : '之後填'}"`)}</div>${usesLast(it) && (!k || lastTop(it)) ? `<p class="erow__note">上次練 ${kgText(lastTop(it))}。重量不改，下次就沿用上次的。</p>` : ''}
+          <div class="ex__acts"><button class="btn btn--text" type="button" data-rt-swap="${i}">換動作</button><button class="btn btn--text" type="button" data-rt-move="${i}|-1" ${i ? '' : 'disabled'}>往前移</button><button class="btn btn--text" type="button" data-rt-move="${i}|1" ${i < n - 1 ? '' : 'disabled'}>往後移</button><button class="btn btn--text" type="button" data-rt-del="${i}" aria-label="刪除${esc(it.name)}">刪除</button></div></div>`; };
+    return `<form data-routine novalidate><h2 id="sheet-title">${P.id ? '編輯課表' : '新增課表'}</h2>
+      <label class="field"><span>名稱 *</span><input name="name" type="text" autocomplete="off" maxlength="12" enterkeyhint="done" value="${esc(P.name)}" placeholder="例如：拉、胸背"></label>
+      ${n ? `<p class="erow__sum">${n} 個動作，${P.items.reduce((t, x) => t + (Number(x.sets) || 0), 0)} 組。點一行可以修改。</p>
+      <ol class="erows">${P.items.map((it, i) => { const open = i === P.open; return `<li class="erow ${open ? 'is-open' : ''}"><button class="erow__head" type="button" data-rt-open="${i}" aria-expanded="${open}"><span class="erow__n">${i + 1}</span><span class="erow__txt"><span class="irow__name">${esc(it.name)}</span><span class="erow__sub">${rowText(it)}</span></span>${icon(open ? 'up' : 'down', 20)}</button>${open ? body(it, i) : ''}</li>`; }).join('')}</ol>` : '<p class="erow__sum">還沒有動作，按「加動作」從清單選。</p>'}
       <p class="form-help" aria-live="polite" data-help></p>
       <div class="sheet__actions sheet__actions--split"><button class="btn btn--tonal" type="button" data-rt-add>${icon('add')}加動作</button><button class="btn" type="submit">儲存</button></div></form>`;
   };
   const itemMode = (it) => modeOfName(it.name, it.k);
   const syncRoutine = (form) => {
     ui.rt.name = form.name.value.trim();
-    ui.rt.items.forEach((it, i) => { const kg = parseFloat(form[`kg.${i}`]?.value); Object.assign(it, { name: form[`move.${i}`].value.trim(), sets: form[`sets.${i}`].value, reps: form[`reps.${i}`].value.trim(), kg: Number.isFinite(kg) ? kg : null }); });
+    const i = ui.rt.open, it = ui.rt.items[i]; // 只有展開的那一行有欄位
+    if (!it || !form[`sets.${i}`]) return;
+    const kg = parseFloat(form[`kg.${i}`]?.value);
+    Object.assign(it, { sets: form[`sets.${i}`].value, reps: form[`reps.${i}`].value.trim(), kg: Number.isFinite(kg) ? kg : null });
   };
   // 比對用：編輯中的內容有沒有和打開時不一樣
   const routineDraft = () => JSON.stringify([ui.rt.name, ui.rt.items.map((i) => [i.name, String(i.sets), i.reps, i.kg ?? null])]);
@@ -1707,10 +1729,28 @@
       <div class="sheet__actions sheet__actions--split"><span class="pick-count" aria-live="polite" id="rt-count">${pickCount()}</span><button class="btn" type="button" data-rt-pick-done>完成</button></div></form>`;
     sheet.scrollTop = 0; $('#sheet-title').focus();
   };
+  // 把課表裡的一個動作換掉。點清單的是不同動作，帶入它自己的組數和重量；
+  // 自己打的可能只是改名稱，所以留著原本的數字，儲存時再問
+  const openRoutineSwap = (i) => {
+    const it = ui.rt.items[i];
+    ui.rtNew = new Set(); ui.pick = { for: 'routine', swap: i, g: CATALOG.get(it.name)?.g ?? '', e: '', k: itemMode(it) };
+    $('#sheet-body').innerHTML = `<form data-rt-pick-form novalidate><h2 id="sheet-title" tabindex="-1">把「${esc(it.name)}」換成</h2><p class="sheet__sub">點一個動作。只想改名稱，就在下面打新的名稱。</p>
+      ${pickInput('確定')}
+      <div class="sheet__actions"><button class="btn btn--text" type="button" data-rt-pick-done>取消</button></div></form>`;
+    sheet.scrollTop = 0; $('#sheet-title').focus();
+  };
+  const swapRoutineMove = (name, typed) => {
+    const i = ui.pick.swap, old = ui.rt.items[i], keep = typed && !state.moves.some((m) => m.name === name), k = typed ? ui.pick.k : '';
+    const d = defaultsFor(name, k), same = modeOfName(name, k) === itemMode(old);
+    ui.rt.items[i] = keep && same ? { ...old, name, k } : { name, k, sets: same ? old.sets : d.sets, reps: same ? old.reps : d.reps, kg: d.kg, kg0: d.kg };
+    closeMovePick();
+  };
   const closeMovePick = () => {
+    const at = ui.pick.swap;
+    if (at != null) { redrawRoutine(`[data-rt-swap="${at}"]`); sheet.querySelectorAll('.erow')[at]?.scrollIntoView({ block: 'center' }); return; }
     const first = ui.rt.items.findIndex((i) => ui.rtNew.has(i.name));
     redrawRoutine('[data-rt-add]');
-    if (first >= 0) sheet.querySelectorAll('.pslot')[first]?.scrollIntoView({ block: 'center' });
+    if (first >= 0) sheet.querySelectorAll('.erow')[first]?.scrollIntoView({ block: 'center' });
   };
   // 帶入這個動作在別張課表或範本裡的組數和次數，沒有就用這種記法的預設
   const defaultsFor = (name, k = '') => {
@@ -1719,13 +1759,11 @@
   };
   const addPicked = (name, k = '') => {
     const d = defaultsFor(name, k);
-    ui.rt.items = ui.rt.items.filter((i) => i.name); // 空白的那一格不留
     ui.rt.items.push({ name, k, ...d, kg0: d.kg });
     ui.rtNew.add(name);
   };
   const dropPicked = (name) => {
     ui.rt.items = ui.rt.items.filter((i) => i.name !== name); ui.rtNew.delete(name);
-    if (!ui.rt.items.length) ui.rt.items.push({ name: '', sets: 3, reps: '10', kg: null });
   };
   const redrawPick = (q) => { $('#rt-chips').innerHTML = pickChips(q); if ($('#rt-count')) $('#rt-count').textContent = pickCount(); };
   const redrawRoutine = (focus) => { const y = sheet.scrollTop; $('#sheet-body').innerHTML = routineEditorHtml(); sheet.scrollTop = y; sheet.querySelector(focus)?.focus(); };
@@ -1733,19 +1771,23 @@
   const normReps = (s, k = '') => { const m = String(s).replace(k === 'sec' ? /\s*秒$/ : k === 'min' ? /\s*分鐘?$/ : /$^/, '').match(/^(\d{1,3})(?:\s*(?:[-–—~～]|到|至|\s)\s*(\d{1,3}))?\s*下?$/); if (!m || !+m[1] || (m[2] && +m[2] < +m[1])) return null; return m[2] && m[2] !== m[1] ? `${+m[1]}～${+m[2]}` : String(+m[1]); };
   const saveRoutine = async (form) => {
     syncRoutine(form);
-    const P = ui.rt, help = form.querySelector('[data-help]');
-    const bad = (n, msg) => { form[n].setAttribute('aria-invalid', ''); help.textContent = msg; form[n].focus(); };
-    // form.name 是名稱欄位
+    const P = ui.rt, say = (msg) => { sheet.querySelector('[data-help]').textContent = msg; };
+    // 有問題的那一行先展開，才看得到要改哪一格
+    const bad = (n, msg, i = P.open) => {
+      const q = `form[data-routine] [name="${n}"]`;
+      if (i !== P.open) { P.open = i; redrawRoutine(q); }
+      const el = sheet.querySelector(q);
+      el.setAttribute('aria-invalid', ''); say(msg); el.focus();
+    };
     if (!P.name) return bad('name', '請填課表名稱，例如「拉」。');
     if (state.routines.some((r) => r.id !== P.id && r.name === P.name)) return bad('name', '已經有同名的課表，請換一個名稱。');
+    if (!P.items.length) { say('請先加一個動作。'); sheet.querySelector('[data-rt-add]').focus(); return; }
     const items = [];
     for (const [i, it] of P.items.entries()) {
-      if (!it.name) return bad(`move.${i}`, '每個動作都要有名稱。');
-      if (P.items.findIndex((x) => x.name === it.name) !== i) return bad(`move.${i}`, `「${it.name}」重複了。`);
       const sets = Number(it.sets), mode = itemMode(it), reps = normReps(it.reps, mode);
-      if (!(Number.isInteger(sets) && sets >= 1 && sets <= MAX_SETS)) return bad(`sets.${i}`, `組數請填 1 到 ${MAX_SETS}。`);
-      if (!reps) return bad(`reps.${i}`, mode ? `${MODES[mode].what}請填數字，例如 ${MODES[mode].reps}。` : '次數請填數字，例如 10 或 8～10。');
-      if (it.kg != null && !goodKg(it.kg)) return bad(`kg.${i}`, '重量請填 0 到 999 kg，可以留空。');
+      if (!(Number.isInteger(sets) && sets >= 1 && sets <= MAX_SETS)) return bad(`sets.${i}`, `組數請填 1 到 ${MAX_SETS}。`, i);
+      if (!reps) return bad(`reps.${i}`, mode ? `${MODES[mode].what}請填數字，例如 ${MODES[mode].reps}。` : '次數請填數字，例如 10 或 8～10。', i);
+      if (it.kg != null && !goodKg(it.kg)) return bad(`kg.${i}`, '重量請填 0 到 999 kg，可以留空。', i);
       items.push({ it, sets, reps, kg: it.kg == null ? null : tidyKg(it.kg) });
     }
     // 改了名稱又有紀錄：問是改名還是換動作，免得兩個動作的重量混在一起
@@ -1753,7 +1795,7 @@
     for (const { it, sets, reps, kg } of items) {
       const known = state.moves.find((m) => m.name === it.name);
       let m = known?.id;
-      if (!m && it.m && historyOf(it.m).length && modeOfName(it.name) === moveMode(it.m)) {
+      if (!m && it.m && historyOf(it.m).length && modeOfName(it.name, it.k) === moveMode(it.m)) {
         const same = await ask(`「${esc(moveName(it.m))}」改成「${esc(it.name)}」`, '如果只是改名稱，過去的重量紀錄會跟著走；如果是不同的動作，會分開記錄。', '只是改名稱', '', '不同的動作');
         if (same) { m = it.m; rename.push([m, it.name]); }
       }
@@ -1794,11 +1836,13 @@
         pruneMoves(); save(); render(); snack(`已刪除「${r.name}」`, false);
       }
     }
-    if (d.rtMove || d.rtDel || d.rtAdd !== undefined) {
+    if (d.rtOpen || d.rtSwap || d.rtMove || d.rtDel || d.rtAdd !== undefined) {
       syncRoutine(t.closest('form'));
-      const a = ui.rt.items;
-      if (d.rtMove) { const [i, by] = two(d.rtMove); [a[i], a[i + by]] = [a[i + by], a[i]]; redrawRoutine(`[data-rt-move="${i + by}|${by}"]:not(:disabled), [data-rt-move="${i + by}|${-by}"]`); }
-      else if (d.rtDel) { const i = Number(d.rtDel), [gone] = a.splice(i, 1); redrawRoutine(`[data-rt-del="${Math.min(i, a.length - 1)}"]`); sheet.querySelector('[data-help]').textContent = `已刪除${gone.name || '動作'}，按儲存才會生效。`; }
+      const P = ui.rt, a = P.items;
+      if (d.rtOpen) { const i = Number(d.rtOpen); P.open = P.open === i ? -1 : i; redrawRoutine(`[data-rt-open="${i}"]`); }
+      else if (d.rtSwap) openRoutineSwap(Number(d.rtSwap));
+      else if (d.rtMove) { const [i, by] = two(d.rtMove); [a[i], a[i + by]] = [a[i + by], a[i]]; P.open = i + by; redrawRoutine(`[data-rt-move="${i + by}|${by}"]:not(:disabled), [data-rt-move="${i + by}|${-by}"]:not(:disabled)`); }
+      else if (d.rtDel) { const i = Number(d.rtDel), [gone] = a.splice(i, 1); P.open = -1; redrawRoutine(a.length ? `[data-rt-open="${Math.min(i, a.length - 1)}"]` : '[data-rt-add]'); sheet.querySelector('[data-help]').textContent = `已刪除「${gone.name}」，按儲存才會生效。`; }
       else openMovePick();
     }
     if (d.pickG !== undefined || d.pickE !== undefined) {
@@ -1807,6 +1851,7 @@
       sheet.querySelector(`[data-pick-${key}="${v}"]`)?.focus({ preventScroll: true });
     }
     if (d.pickMove && ui.pick.for === 'train') return applyMove(t.closest('form'), moveId(d.pickMove));
+    if (d.pickMove && ui.pick.swap != null) return swapRoutineMove(d.pickMove);
     if (d.pickMove) {
       if (ui.rtNew.has(d.pickMove)) dropPicked(d.pickMove); else addPicked(d.pickMove);
       const y = sheet.scrollTop;
@@ -1814,6 +1859,7 @@
       sheet.querySelector(`[data-pick-move="${CSS.escape(d.pickMove)}"]`)?.focus({ preventScroll: true });
     }
     if (d.rtPickDone !== undefined) closeMovePick();
+    if (d.nextMoves !== undefined) { ui.movesOpen = !ui.movesOpen; render(); $('[data-next-moves]')?.focus({ preventScroll: true }); }
     if (d.trainPick !== undefined) pickSheet();
     if (d.trainStart) { closeSheet(); await startTraining(d.trainStart); }
     if (d.sessionOpen) sessionSheet(d.sessionOpen);
@@ -1881,6 +1927,7 @@
       const name = typedMove(form);
       if (!name) return;
       if (pickState(name)) { help.textContent = `「${name}」已經在這張課表裡。`; return; }
+      if (ui.pick.swap != null) return swapRoutineMove(name, true);
       addPicked(name, ui.pick.k); ui.pick.k = ''; form.rtq.value = ''; redrawPick(''); help.textContent = `已加入「${name}」。`;
     }
     if (form.dataset.session !== undefined) saveSession(form);
