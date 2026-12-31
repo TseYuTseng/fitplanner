@@ -173,6 +173,9 @@
     { id: 'hrv', name: '心率變異 HRV', unit: 'ms', kind: 'int', dir: 'up', on: false, home: false, builtin: true },
     { id: 'energy', name: '身體能量', unit: '分', kind: 'int', dir: 'up', on: false, home: false, builtin: true, help: '各品牌名稱不同，例如 Garmin 叫身體能量指數，可以改成你手錶的名稱。' },
   ];
+  // 肌群狀態的六個部位，和動作庫的細分肌群
+  const PARTS = { 胸: ['胸部'], 背: ['背闊肌', '中背', '下背', '斜方肌'], 肩: ['肩部'], 手臂: ['二頭', '三頭', '前臂'], 腿臀: ['股四頭', '腿後側', '臀部', '小腿', '大腿內側', '臀外側'], 核心: ['腹部'] };
+  const okPart = (v) => v === 'no' || Object.hasOwn(PARTS, v) || Object.values(PARTS).some((l) => l.includes(v));
   // 訓練資料只留格式正確的欄位（備份檔也會經過這裡）
   const cleanTraining = (s) => {
     const okId = (v) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
@@ -181,7 +184,7 @@
     const str = (v, n, or) => (typeof v === 'string' && v.trim() ? v.slice(0, n) : or);
     const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
     const repsOk = (v) => (typeof v === 'string' && /^\d{1,3}(～\d{1,3})?$/.test(v) ? v : '10');
-    s.moves = list(s.moves).filter((m) => okId(m.id)).map((m) => ({ id: m.id, name: str(m.name, 20, '動作'), ...(m.k === 'sec' || m.k === 'min' ? { k: m.k } : {}) }));
+    s.moves = list(s.moves).filter((m) => okId(m.id)).map((m) => ({ id: m.id, name: str(m.name, 20, '動作'), ...(m.k === 'sec' || m.k === 'min' ? { k: m.k } : {}), ...(typeof m.p === 'string' && okPart(m.p) ? { p: m.p } : {}) })); // p：自己取名的動作練哪裡
     const known = new Set(s.moves.map((m) => m.id));
     const extra = (y) => Object.fromEntries(['sp', 'inc', 'lv'].map((k) => [k, num(y[k], 0, 99)]).filter(([, v]) => v)); // 有氧的速度、坡度、阻力
     const items = (v) => list(v).filter((i) => known.has(i.m));
@@ -1103,6 +1106,8 @@
     const [n, g, e, k, mu, en] = line.split('|'), x = CATALOG.get(n), fw = { d: '啞鈴', b: '槓鈴' }[e[1]] ?? '';
     if (x) Object.assign(x, { mu: MUSCLES[mu], en, fw }); else CATALOG.set(n, { g: GROUPS[g], e: Number(e[0]), fw, k: { s: 'sec', m: 'min' }[k] ?? '', mu: MUSCLES[mu], en });
   });
+  // 動作庫沒有的常見動作，補上主要肌群
+  Object.entries({ 機械下拉: '背闊肌', 輔助引體向上: '背闊肌', 機械側平舉: '肩部', 輔助雙槓撐體: '三頭', 保加利亞分腿蹲: '股四頭', 機械臀推: '臀部', 抬腿: '腹部' }).forEach(([n, mu]) => { CATALOG.get(n).mu ||= mu; });
   CATALOG.forEach((x, n) => { x.find = `${n} ${x.g === '腿臀' ? '腿' : x.g} ${x.mu} ${EQUIP[x.e]} ${x.fw ?? ''} ${x.en}`.toLowerCase(); });
   // 同一個動作的其他說法，搜尋時換成清單裡的字
   const MOVE_WORDS = [[/硬拉/g, '硬舉'], [/平板(支[撐撑]|[撐撑]|式)/g, '棒式'], [/臥舉|仰臥推舉/g, '臥推'], [/啞鈴夾胸|飛鳥夾胸/g, '飛鳥'], [/股四頭肌/g, '股四頭'], [/二頭肌/g, '二頭'], [/三頭肌/g, '三頭'], [/俯臥[撐撑]|掌上壓/g, '伏地挺身'], [/引體上升/g, '引體向上'], [/槓鈴深蹲/g, '深蹲'], [/臀橋推/g, '臀推']];
@@ -1195,6 +1200,13 @@
     return `<ol class="tlist" id="next-moves">${r.items.slice(0, all ? n : LIST_FEW).map((i) => `<li><span>${esc(moveName(i.m))}</span><span>${i.sets} 組${load(i)}</span></li>`).join('')}</ol>
       ${n > LIST_FEW ? `<button class="btn btn--text tlist__more" type="button" data-next-moves aria-expanded="${all}" aria-controls="next-moves">${all ? '收起' : `看全部 ${n} 個動作`}${icon(all ? 'up' : 'down', 18)}</button>` : ''}`;
   };
+  // 哪裡最久沒練，點了看全部部位
+  const muscleHint = () => {
+    if (!state.sessions.length) return '';
+    const rows = muscleRows(), top = rows.filter((r) => r.n === rows[0].n), names = top.map((r) => r.name).join('、');
+    if (top.length === rows.length && top[0].n === Infinity) return `<a class="mhint" href="#muscles"><span>肌群狀態</span>${icon('right', 20)}</a>`;
+    return `<a class="mhint" href="#muscles"><span>${top[0].n === Infinity ? `還沒練過：<b>${names}</b>` : `最久沒練：<b>${names}</b>，${agoText(top[0].n)}`}</span>${icon('right', 20)}</a>`;
+  };
   const trainCard = () => {
     const T = state.training;
     const card = (head, name, sub, btn, bar = '') => `<section class="tcard" aria-label="訓練"><div class="tcard__txt"><span class="qcard__head">${icon('workout', 20)}${head}</span><b>${name}</b><span class="tcard__sub">${sub}</span></div>${btn}${bar}</section>`;
@@ -1206,9 +1218,9 @@
     const nx = nextRoutine(), did = sessionsDesc().find((s) => s.date === today() && s.rid);
     if (did) {
       const min = state.workouts.find((w) => w.sid === did.id)?.min;
-      return card('今天練完了', esc(did.name), `${sessionSets(did)} 組${min ? `，${min} 分` : ''}。下次輪到「${esc(nx.name)}」`, `<div class="tcard__acts"><button class="btn btn--tonal" type="button" data-session-open="${did.id}">看明細</button><button class="btn btn--text" type="button" data-train-pick>再練一張</button></div>`);
+      return card('今天練完了', esc(did.name), `${sessionSets(did)} 組${min ? `，${min} 分` : ''}。下次輪到「${esc(nx.name)}」`, `<div class="tcard__acts"><button class="btn btn--tonal" type="button" data-session-open="${did.id}">看明細</button><button class="btn btn--text" type="button" data-train-pick>再練一張</button></div>`, muscleHint());
     }
-    return card('下次訓練', esc(nx.name), `${routineSets(nx)} 組${routineLast(nx)}`, `<div class="tcard__acts"><button class="btn" type="button" data-train-start="${nx.id}">開始</button>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-train-pick>換一張</button>' : ''}</div>`, nextMoves(nx));
+    return card('下次訓練', esc(nx.name), `${routineSets(nx)} 組${routineLast(nx)}`, `<div class="tcard__acts"><button class="btn" type="button" data-train-start="${nx.id}">開始</button>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-train-pick>換一張</button>' : ''}</div>`, nextMoves(nx) + muscleHint());
   };
   const routineLast = (r) => { const s = sessionsDesc().find((x) => x.rid === r.id); return s ? `，上次 ${shortDate(s.date)}` : '，還沒練過'; };
 
@@ -1631,6 +1643,76 @@
       ${!r && !old.length ? `<div class="state">${icon('workout', 40)}<h2>還沒有重量紀錄</h2><p>先建立課表，練完就會記在這裡。</p><button class="btn" type="button" data-routine-setup>建立訓練課表</button></div>` : ''}`;
   };
 
+  /* 肌群狀態（#muscles）：每個部位多久沒練、最近 7 天做了幾組。全部由練完的紀錄算出來，不猜恢復程度。
+     一個動作只算主要練的部位；有氧、間歇、伸展不算 */
+  const daysAgo = (d) => Math.max(0, Math.round((parse(today()) - parse(d)) / 864e5));
+  const agoText = (n) => (n === Infinity ? '還沒練過' : n === 0 ? '今天' : n === 1 ? '昨天' : `${n} 天前`);
+  // 回傳細分肌群、部位、'no'（不算）或 null（自己取名，還沒選）
+  const muscleOf = (id) => {
+    const m = state.moves.find((x) => x.id === id), c = m && CATALOG.get(m.name);
+    if (c) return ['有氧', '間歇', '伸展'].includes(c.g) ? 'no' : okPart(c.mu) ? c.mu : c.g in PARTS ? c.g : 'no';
+    return m?.p ?? (m?.k === 'min' ? 'no' : null);
+  };
+  const inPart = (name, mu) => mu === name || PARTS[name].includes(mu);
+  // 有算進來的每一筆：{ m 動作, mu 肌群, n 幾天前, date, sets }，新的在前
+  const trained = () => sessionsDesc().flatMap((x) => x.items.map((i) => ({ m: i.m, mu: muscleOf(i.m), n: daysAgo(x.date), date: x.date, sets: i.sets })));
+  const setsOf = (l) => l.filter((x) => x.n < 7).reduce((a, x) => a + x.sets.length, 0);
+  const muscleRows = (all = trained()) => Object.keys(PARTS).map((name) => { const l = all.filter((x) => inPart(name, x.mu)); return { name, l, n: l[0]?.n ?? Infinity, sets: setsOf(l) }; }).sort((a, b) => (a.n === b.n ? 0 : b.n - a.n));
+  // 不在動作庫裡、有練過的動作
+  const ownMoves = () => state.moves.filter((m) => !CATALOG.has(m.name) && m.k !== 'min' && historyOf(m.id).length);
+  const needPart = () => ownMoves().filter((m) => !m.p);
+  const pageMuscles = (from) => {
+    const back = from === 'profile' ? '#profile' : '#home', empty = !state.sessions.length;
+    topbar(`<a class="icon-btn" href="${back}" aria-label="返回${from === 'profile' ? '個人' : '首頁'}">${icon('back')}</a><h1>肌群狀態</h1>${empty ? '' : `<button class="icon-btn" type="button" data-muscle-info aria-label="怎麼算的">${icon('info')}</button>`}`);
+    document.title = 'FitPlanner 肌群狀態';
+    if (empty) return `<div class="state">${icon('workout', 40)}<h2>還沒有訓練紀錄</h2><p>練完一次，這裡就會顯示每個部位多久沒練。</p>${state.training ? '<a class="btn" href="#train">繼續訓練</a>' : '<button class="btn" type="button" data-train-pick>開始訓練</button>'}</div>`;
+    const rows = muscleRows(), week = [6, 5, 4, 3, 2, 1, 0], days = new Set(state.sessions.map((x) => daysAgo(x.date)).filter((n) => n < 7));
+    const wd = (k) => { const d = parse(today()); d.setDate(d.getDate() - k); return '日一二三四五六'[d.getDay()]; };
+    const own = ownMoves(), left = needPart().length;
+    return `<dl class="mstats">${[['上次訓練', agoText(daysAgo(sessionsDesc()[0].date))], ['7 天內練了', `${days.size}<small> 天</small>`], ['7 天內做了', `${rows.reduce((a, r) => a + r.sets, 0)}<small> 組</small>`]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      <div class="mhead"><h2>最久沒練在前</h2><span class="wk wk--head" aria-hidden="true">${week.map((k) => `<i>${k ? wd(k) : '今'}</i>`).join('')}</span></div>
+      <ul class="irows">${rows.map((r) => `<li><button class="irow mrow" type="button" data-muscle="${r.name}" aria-label="${r.name}，${agoText(r.n)}，最近 7 天 ${r.sets} 組"><span class="irow__txt"><span class="irow__name">${r.name}</span><span class="mrow__ago">${agoText(r.n)}</span></span><span class="wk" aria-hidden="true">${week.map((k) => `<i ${r.l.some((x) => x.n === k) ? 'class="on"' : ''}></i>`).join('')}</span><span class="mrow__sets"><b>${r.sets}</b> 組</span>${icon('right', 20)}</button></li>`).join('')}</ul>
+      <p class="list-note mnote">方格是最近 7 天，有顏色代表那天練過。</p>
+      ${own.length ? `<ul class="irows"><li><button class="irow irow--add mfix" type="button" data-part-open>${icon('info', 20)}<span class="irow__txt"><span class="irow__name">${left ? `${left} 個動作還沒選部位` : `${own.length} 個自己取名的動作`}</span><span class="irow__sub">${left ? '選好才會算進來' : '可以改練的部位'}</span></span>${icon('right', 20)}</button></li></ul>` : ''}`;
+  };
+  const muscleInfo = () => openSheet(`<h2 id="sheet-title">怎麼算的</h2><ul class="minfo">
+      <li>天數和組數都來自你練完的紀錄。7 天內包含今天。</li>
+      <li>每個動作只算主要練的部位，例如臥推算胸，不算手臂。</li>
+      <li>有氧、間歇和伸展不算。</li>
+      <li>這裡只看多久沒練，不判斷肌肉恢復了沒。</li></ul>
+      <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>關閉</button></div>`, true);
+  const muscleSheet = (name) => {
+    const r = muscleRows().find((x) => x.name === name), seen = new Set(), last = r.l.filter((x) => !seen.has(x.m) && seen.add(x.m));
+    const subs = PARTS[name].map((mu) => [mu, r.l.filter((x) => x.mu === mu)]), whole = r.l.filter((x) => x.mu === name);
+    if (whole.length) subs.push(['沒有細分', whole]);
+    openSheet(`<h2 id="sheet-title">${name}</h2><p class="sheet__sub">${r.l.length ? `${agoText(r.n)}練過，最近 7 天 ${r.sets} 組` : '還沒練過'}</p>
+      ${PARTS[name].length > 1 && r.l.length ? `<h3 class="sheet__h3">細分</h3><ul class="wlist">${subs.map(([mu, l]) => `<li><span>${mu}</span><b>${l.length ? `${agoText(l[0].n)}，${setsOf(l)} 組` : '還沒練過'}</b></li>`).join('')}</ul>` : ''}
+      ${last.length ? `<h3 class="sheet__h3">練過的動作</h3><ul class="wlist wlist--x">${last.map((x) => `<li><span>${esc(moveName(x.m))}<small>${shortDate(x.date)}，${x.sets.length} 組</small></span><b>${topText(x.m, topOf(x.m, x.sets))}</b><button class="icon-btn" type="button" data-lift-open="${x.m}" aria-label="${esc(moveName(x.m))}的過去紀錄">${icon('right', 20)}</button></li>`).join('')}</ul>` : ''}
+      <div class="sheet__actions sheet__actions--split"><button class="btn ${r.sets ? 'btn--text' : 'btn--tonal'}" type="button" data-muscle-add="${name}">${icon('add')}加${name}動作到課表</button><button class="btn btn--text" type="button" data-sheet-close>關閉</button></div>`, true);
+  };
+  // 加動作到課表：只有一張就直接開，好幾張先選
+  const muscleAdd = (name, rid) => {
+    if (!rid && state.routines.length > 1) return openSheet(`<h2 id="sheet-title">加到哪一張？</h2><p class="sheet__sub">選好課表，再挑${name}的動作。</p>
+      <ul class="list">${state.routines.map((r) => routineRow(r, `data-muscle-add="${name}|${r.id}"`, icon('right'))).join('')}</ul>`, true);
+    routineEditor(rid || state.routines[0]?.id); openMovePick(name);
+  };
+  const partSheet = (m) => openSheet(`<form data-part="${m.id}" novalidate><h2 id="sheet-title">「${esc(m.name)}」練哪裡？</h2><p class="sheet__sub">這是你自己取名的動作。選一次就好，以前的紀錄也會一起算。</p>
+      <fieldset class="chips mparts" aria-label="部位">${Object.keys(PARTS).map((p) => `<label class="chip"><input type="radio" name="mpart" value="${p}" ${m.p && inPart(p, m.p) ? 'checked' : ''}><span>${p}</span></label>`).join('')}</fieldset>
+      <p class="form-help" aria-live="polite" data-help></p>
+      <div class="sheet__actions sheet__actions--split"><button class="btn btn--text" type="button" data-part-no="${m.id}">不算進來</button><button class="btn" type="submit">儲存</button></div></form>`, true);
+  const partList = () => openSheet(`<h2 id="sheet-title">自己取名的動作</h2><p class="sheet__sub">點一個動作，改它練的部位。</p>
+      <ul class="list">${ownMoves().map((m) => `<li><button class="tile tile--compact" type="button" data-part-open="${m.id}"><span class="tile__lead">${esc(m.name.slice(0, 1))}</span><span class="tile__txt"><span class="tile__title">${esc(m.name)}</span></span><span class="tile__trail">${m.p === 'no' ? '不算進來' : m.p || '還沒選'}</span></button></li>`).join('')}</ul>
+      <div class="sheet__actions"><button class="btn btn--tonal" type="button" data-sheet-close>關閉</button></div>`, true);
+  const openPart = (id) => { const own = ownMoves(), m = own.find((x) => x.id === id) || needPart()[0] || (own.length === 1 ? own[0] : null); if (m) partSheet(m); else partList(); };
+  // 存好一個就接著問下一個還沒選的
+  const setPart = (id, p) => {
+    const m = state.moves.find((x) => x.id === id);
+    m.p = p; save(); render();
+    const next = needPart()[0];
+    if (next) partSheet(next); else closeSheet();
+    snack(p === 'no' ? `「${m.name}」不算進肌群狀態` : `「${m.name}」算在${p}`, false);
+  };
+
   /* 課表：清單、順序、編輯 */
   const routineSection = () => `<div class="head-row"><h2 class="list-head">我的課表</h2>${state.routines.length > 1 ? '<button class="btn btn--text" type="button" data-routine-order>調整順序</button>' : ''}</div>
       <p class="list-note">照順序輪流。哪天沒練，下次就接著練同一張。</p>
@@ -1638,7 +1720,7 @@
           <span class="tile__txt"><span class="tile__title">${routineTitle(r)}${r === nextRoutine() ? ' <span class="badge">下次練</span>' : ''}</span><span class="tile__sub">${r.items.length} 個動作，${routineSets(r)} 組${routineLast(r)}</span></span><span></span></button>
         <span class="split__acts"><button class="icon-btn" type="button" data-routine-edit="${r.id}" aria-label="編輯${esc(r.name)}">${icon('edit', 22)}</button><button class="icon-btn" type="button" data-routine-del="${r.id}" aria-label="刪除${esc(r.name)}">${icon('trash', 22)}</button></span></li>`).join('')}
         <li><button class="tile" type="button" ${state.routines.length ? 'data-routine-new' : 'data-routine-setup'}><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">${state.routines.length ? '新增課表' : '建立訓練課表'}</span><span class="tile__sub">${state.routines.length ? '張數不限，會排在最後一張後面' : '用三分化範本，或自己建'}</span></span><span></span></button></li>
-        ${state.routines.length || state.sessions.length ? `<li><a class="tile" href="#lifts"><span class="tile__lead">${icon('clock', 22)}</span><span class="tile__txt"><span class="tile__title">重量紀錄</span><span class="tile__sub">看每個動作以前用多重</span></span><span class="tile__trail">${icon('right')}</span></a></li>` : ''}</ul>`;
+        ${state.routines.length || state.sessions.length ? `<li><a class="tile" href="#lifts"><span class="tile__lead">${icon('clock', 22)}</span><span class="tile__txt"><span class="tile__title">重量紀錄</span><span class="tile__sub">看每個動作以前用多重</span></span><span class="tile__trail">${icon('right')}</span></a></li><li><a class="tile" href="#muscles/profile"><span class="tile__lead">${icon('person', 22)}</span><span class="tile__txt"><span class="tile__title">肌群狀態</span><span class="tile__sub">看哪個部位最久沒練</span></span><span class="tile__trail">${icon('right')}</span></a></li>` : ''}</ul>`;
   const setupSheet = () => openSheet(`<h2 id="sheet-title">建立訓練課表</h2><p class="sheet__sub">課表會照順序輪流，不綁星期幾。之後都可以在「個人」修改。</p><ul class="list">
       <li><button class="tile" type="button" data-routine-template><span class="tile__lead">三</span><span class="tile__txt"><span class="tile__title">推／拉／腿</span><span class="tile__sub">三分化範本，每張 5～6 個動作，可以改</span></span><span class="tile__trail">${icon('right')}</span></button></li>
       <li><button class="tile" type="button" data-routine-new><span class="tile__lead">${icon('add', 22)}</span><span class="tile__txt"><span class="tile__title">自己建</span><span class="tile__sub">從一張空白課表開始</span></span><span class="tile__trail">${icon('right')}</span></button></li></ul>`, true);
@@ -1722,8 +1804,8 @@
       <p class="form-help" aria-live="polite" data-help></p>
       <div id="rt-chips">${pickChips()}</div>`;
   const pickCount = () => (ui.rtNew.size ? `已加 ${ui.rtNew.size} 個` : '還沒加');
-  const openMovePick = () => {
-    ui.rtNew = new Set(); ui.pick = { for: 'routine', g: '', e: '', k: '' };
+  const openMovePick = (g = '') => {
+    ui.rtNew = new Set(); ui.pick = { for: 'routine', g, e: '', k: '' };
     $('#sheet-body').innerHTML = `<form data-rt-pick-form novalidate><h2 id="sheet-title" tabindex="-1">加動作</h2><p class="sheet__sub">點一下就加入，再點一次取消。組數和重量等一下再改。</p>
       ${pickInput('加入')}
       <div class="sheet__actions sheet__actions--split"><span class="pick-count" aria-live="polite" id="rt-count">${pickCount()}</span><button class="btn" type="button" data-rt-pick-done>完成</button></div></form>`;
@@ -1801,7 +1883,8 @@
       }
       out.push({ m, name: it.name, k: it.k, sets, reps, kg, fix: kg != null && kg !== it.kg0 && !!m && historyOf(m).length > 0 || (it.fix && kg === it.kg0) });
     }
-    rename.forEach(([m, nm]) => { state.moves.find((x) => x.id === m).name = nm; });
+    // 改名後動作庫找不到，先記住原本練哪裡
+    rename.forEach(([m, nm]) => { const x = state.moves.find((y) => y.id === m), p = muscleOf(m); x.name = nm; if (p) x.p = p; });
     const list = out.map(({ m, name, k, fix, ...x }) => ({ m: m ?? moveId(name, k), ...x, ...(fix ? { fix: true } : {}) }));
     if (P.id) { const r = routineById(P.id); Object.assign(r, { name: P.name, items: list }); delete r.demo; }
     else state.routines.push({ id: 'rt-' + uid(), name: P.name, items: list });
@@ -1861,6 +1944,11 @@
     if (d.rtPickDone !== undefined) closeMovePick();
     if (d.nextMoves !== undefined) { ui.movesOpen = !ui.movesOpen; render(); $('[data-next-moves]')?.focus({ preventScroll: true }); }
     if (d.trainPick !== undefined) pickSheet();
+    if (d.muscleInfo !== undefined) muscleInfo();
+    if (d.muscle) muscleSheet(d.muscle);
+    if (d.muscleAdd) muscleAdd(...d.muscleAdd.split('|'));
+    if (d.partOpen !== undefined) openPart(d.partOpen);
+    if (d.partNo) setPart(d.partNo, 'no');
     if (d.trainStart) { closeSheet(); await startTraining(d.trainStart); }
     if (d.sessionOpen) sessionSheet(d.sessionOpen);
     if (d.sessionEdit) sessionEditor(d.sessionEdit);
@@ -1930,6 +2018,7 @@
       if (ui.pick.swap != null) return swapRoutineMove(name, true);
       addPicked(name, ui.pick.k); ui.pick.k = ''; form.rtq.value = ''; redrawPick(''); help.textContent = `已加入「${name}」。`;
     }
+    if (form.dataset.part) { if (form.mpart.value) setPart(form.dataset.part, form.mpart.value); else help.textContent = '請先選一個部位。'; return; }
     if (form.dataset.session !== undefined) saveSession(form);
     if (form.dataset.finish !== undefined) finishTraining(form);
     if (form.dataset.move) {
@@ -2217,7 +2306,7 @@
   /* ---------- router ---------- */
   const route = () => {
     const [name, a, b] = (location.hash || '#home').slice(1).split('/');
-    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts'].includes(name) ? name : 'home', a, b };
+    return { name: ['home', 'diary', 'library', 'profile', 'add', 'welcome', 'train', 'lifts', 'muscles'].includes(name) ? name : 'home', a, b };
   };
   const render = (keepScroll = true) => {
     const r = route();
@@ -2232,11 +2321,12 @@
     if (r.name === 'welcome') html = pageWelcome();
     if (r.name === 'train') html = pageTrain();
     if (r.name === 'lifts') html = pageLifts();
+    if (r.name === 'muscles') html = pageMuscles(r.a);
     $('#main').innerHTML = html;
     $('#fab').hidden = r.name !== 'home';
     document.body.classList.toggle('is-onboarding', r.name === 'welcome');
     document.body.classList.toggle('is-training', r.name === 'train');
-    const navName = r.name === 'lifts' ? 'profile' : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
+    const navName = r.name === 'lifts' ? 'profile' : r.name === 'muscles' ? (r.a === 'profile' ? 'profile' : 'home') : r.name === 'add' ? ((r.b && r.b !== today()) ? 'diary' : 'home') : r.name;
     $$('.navbar a').forEach((n) => { if (n.dataset.nav === navName) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current'); });
     if (keepScroll) window.scrollTo(0, y);
   };
