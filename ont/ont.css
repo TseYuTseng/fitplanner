@@ -770,12 +770,7 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .tbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-sticky-nav); background: var(--color-paper-2); }
 .tbar__in { max-width: var(--container); margin-inline: auto; padding: var(--space-sm) var(--space-md) max(var(--space-md), var(--safe-bottom)); }
 .is-training .navbar, .is-adding .navbar, .is-planning .navbar { display: none; }
-.tprog__rest { justify-self: start; margin-left: calc(-1 * var(--space-sm)); margin-bottom: calc(-1 * var(--space-sm)); }
 .ex__cd { padding: var(--space-xs) var(--space-md) 0; }
-.rbar { display: flex; align-items: center; gap: var(--space-2xs); padding: 0 0 var(--space-xs) var(--space-xs); }
-.rbar span { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
-.rbar b { margin-left: var(--space-2xs); font: 500 var(--text-xl)/1 var(--font-display); color: var(--color-ink); font-variant-numeric: tabular-nums; }
-.rbar .btn { padding-inline: var(--space-sm); }
 .cd { display: grid; justify-items: center; gap: var(--space-md); margin: 0 var(--space-md); padding: var(--space-lg) var(--space-md); border-radius: var(--radius-sheet); background: var(--color-paper-2); color: var(--color-ink); text-align: center; }
 .cd[data-phase="work"] { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
 .cd__no, .cd__after { min-height: 1.4em; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -846,11 +841,6 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .tlist li > span:last-child { color: var(--color-ink-2); white-space: nowrap; }
 .tlist b { font: 500 var(--text-sm)/1.2 var(--font-body); color: var(--color-ink); }
 .tlist__more { grid-column: 1 / -1; justify-self: start; margin: calc(-1 * var(--space-xs)) 0 calc(-1 * var(--space-2xs)) calc(-1 * var(--space-sm)); }
-.set--was { grid-template-columns: 88px minmax(0, 1.25fr) minmax(0, 1fr) var(--size-touch); gap: var(--space-2xs); }
-.set--was .set__val { padding: 0 var(--space-2xs); white-space: nowrap; }
-.set--was .set__n { display: grid; color: var(--color-ink); }
-.set--was .set__n small { font-size: var(--text-xs); color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
-.set--was.is-done .set__n small { color: inherit; }
 .erow__sum { margin: var(--space-md) 0 var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-2); }
 .erows { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
 .erow { border-radius: var(--radius-input); background: var(--color-paper); }
@@ -1045,3 +1035,106 @@ svg[data-tip]:focus-visible { outline: 2px solid var(--color-focus); outline-off
 .ctip__t { fill: var(--color-paper); font: 400 var(--text-xs)/1 var(--font-body); font-variant-numeric: tabular-nums; }
 .ctip__v { fill: var(--color-paper); font: 600 var(--text-sm)/1 var(--font-body); font-variant-numeric: tabular-nums; }
 .stat__hint { margin: var(--space-xs) 0 0; font-size: var(--text-xs); color: var(--color-ink-2); }
+
+/* 訓練中：熱身、上次、每個動作的休息時間 */
+.ex__last { display: flex; align-items: center; justify-content: space-between; gap: 0 var(--space-xs); padding: 0 var(--space-md) var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
+.ex__last > span { flex: 1; min-width: 0; }
+.ex__last b { font-weight: 500; color: var(--color-ink); }
+.rchip { display: inline-flex; flex: none; align-items: center; gap: var(--space-2xs); min-height: 44px; margin-left: auto; padding: 0 var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-pill); background: var(--color-paper); color: var(--color-accent-deep); font: 500 var(--text-sm)/1 var(--font-body); white-space: nowrap; cursor: pointer; }
+.ex__note { display: flex; align-items: center; gap: var(--space-xs); width: 100%; min-height: 44px; padding: 0 var(--space-md); border: 0; background: transparent; color: var(--color-ink); font: 400 var(--text-sm)/1.4 var(--font-body); text-align: left; cursor: pointer; }
+.ex__note svg { flex: none; color: var(--color-accent-deep); }
+.ex__note span { min-width: 0; overflow-wrap: anywhere; }
+.rchip:hover, .ex__note:hover, .ropts button:hover, .mrows button:hover { background: color-mix(in oklab, var(--color-ink) 5%, transparent); }
+.rchip:active, .ex__note:active, .ropts button:active, .mrows button:active { background: color-mix(in oklab, var(--color-ink) 9%, transparent); }
+.rchip:focus-visible, .ex__note:focus-visible, .ropts button:focus-visible, .mrows button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.exs .set { grid-template-columns: 76px minmax(0, 1.25fr) minmax(0, 1fr) var(--tap); gap: var(--space-2xs); }
+.exs .set.set--fold { grid-template-columns: 76px minmax(0, 1fr) var(--tap); }
+.exs .set__n { display: grid; line-height: 1.3; color: var(--color-ink); }
+.exs .set__n small { font-size: var(--text-xs); color: var(--color-ink-2); }
+.exs .set__n i { font-style: normal; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.exs .set__val { padding: 0 var(--space-3xs); white-space: nowrap; }
+.exs .set--warm:not(.is-done) .set__n { color: var(--color-ink-2); }
+.exs .set--warm .set__val { font-size: var(--text-md); font-weight: 400; }
+.exs .set.is-done .set__n, .exs .set.is-done .set__n small { color: var(--color-accent-soft-ink); }
+.exs .set.is-next { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.set__sum { min-width: 0; font-size: var(--text-sm); color: var(--color-accent-soft-ink); font-variant-numeric: tabular-nums; }
+.sets__line { height: 1px; margin: var(--space-2xs) var(--space-xs); background: var(--color-rule); }
+/* 訓練時手會抖，窄手機的按鈕也維持 44px */
+.is-training { --tap: 44px; }
+.is-training .exs .set__val, .is-training .exs .set__ok, .is-training .tbar .btn, .is-training .ex__acts .btn { min-height: 44px; }
+.is-training .exs .set__ok { width: 44px; height: 44px; }
+.is-training .ex__acts .btn { padding-inline: var(--space-sm); }
+.is-training .sheet__actions .btn { min-height: 44px; }
+.is-training .tbar .icon-btn { width: 44px; height: 44px; }
+/* 休息中：底部變成倒數 */
+.tbar--rest { background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+.is-training .app:has(.tbar--rest) { padding-bottom: calc(var(--nav-h) + 128px); }
+.rest__top { display: flex; align-items: center; gap: var(--space-2xs); }
+.rest__top p { flex: 1; min-width: 0; max-width: none; }
+.rest__time { font-size: var(--text-sm); }
+.rest__time b { display: block; font: 500 2.5rem/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.rest__over { display: grid; }
+.rest__over b, .rest__next b { font-weight: 500; }
+.rest__over b { font-size: var(--text-lg); }
+.rest .rest__btn { min-height: 48px; padding-inline: var(--space-sm); background: var(--color-paper); color: var(--color-ink); white-space: nowrap; }
+.rest .icon-btn { color: inherit; }
+.rest__bar { display: block; height: 8px; margin: var(--space-xs) 0 var(--space-sm); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--color-accent) 22%, transparent); overflow: hidden; }
+.rest__bar span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--color-accent); transform: scaleX(var(--p)); transform-origin: left; }
+.rest__next { max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rest__acts { display: flex; gap: var(--space-xs); margin-top: var(--space-sm); }
+.rest__acts .btn:last-child { flex: 1; min-height: 48px; }
+.ropts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-xs); margin-top: var(--space-md); }
+.ropts button { min-height: 52px; padding: 0 var(--space-3xs); border: 1px solid var(--color-rule); border-radius: var(--radius-input); background: var(--color-paper); color: var(--color-ink); font: 500 var(--text-md)/1.2 var(--font-body); cursor: pointer; }
+.ropts button[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+.mrows { margin: var(--space-xs) 0 0; padding: 0; list-style: none; }
+.mrows button { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: 60px; padding: var(--space-xs) 0; border: 0; border-bottom: 1px solid var(--color-rule); background: transparent; color: var(--color-ink); font: inherit; text-align: left; cursor: pointer; }
+.mrows li:last-child button { border-bottom: 0; }
+.mrows span { display: grid; flex: 1; min-width: 0; }
+.mrows small { font-size: var(--text-sm); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.mrows svg { flex: none; color: var(--color-accent-deep); }
+/* 完成訓練 */
+.pr { display: flex; gap: var(--space-sm); margin: var(--space-md) 0 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-input); background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+.pr svg { flex: none; }
+.pr ul { display: grid; gap: var(--space-xs); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.pr li { display: grid; }
+.pr b { font-weight: 500; }
+.pr small { font-size: var(--text-sm); }
+.fmore { margin-top: var(--space-xs); }
+.fmore summary { display: flex; align-items: center; justify-content: space-between; min-height: 52px; border-bottom: 1px solid var(--color-rule); list-style: none; cursor: pointer; }
+.fmore summary::-webkit-details-marker { display: none; }
+.fmore summary small { margin-left: var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-2); }
+.fmore summary svg { flex: none; color: var(--color-accent-deep); }
+.fmore summary:hover { background: color-mix(in oklab, var(--color-ink) 5%, transparent); }
+.fmore summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.fmore[open] summary { border-bottom-color: transparent; }
+.fmore[open] summary svg { transform: rotate(180deg); }
+.tcard__plan { display: flex; align-items: center; justify-content: space-between; grid-column: 1 / -1; gap: var(--space-xs); max-width: none; margin: 0; padding-top: var(--space-2xs); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); color: var(--color-ink-2); }
+.tcard__plan .btn { margin-right: calc(-1 * var(--space-xs)); padding-inline: var(--space-xs); white-space: nowrap; }
+/* 月曆的訓練記號、每次訓練 */
+.day__bar { position: absolute; bottom: 4px; left: 50%; width: 18px; height: 3px; transform: translateX(-50%); border-radius: var(--radius-pill); background: var(--color-ink); }
+.day--both .day__bar { width: 14px; transform: translateX(-20%); }
+.day--both .day__mark { transform: translateX(-210%); }
+.day[aria-pressed="true"] .day__bar { background: var(--color-accent-ink); }
+.legend { flex-wrap: wrap; }
+.legend .bar3 { width: 18px; height: 3px; background: var(--color-ink); }
+.irow--sess { width: calc(100% - 2 * var(--space-md)); margin: var(--space-xs) var(--space-md) 0; }
+.irow--sess > svg:first-child { color: var(--color-accent-deep); }
+.sess__more { display: flex; margin: var(--space-sm) auto 0; }
+.rpick { margin: var(--space-sm) var(--space-md) 0; padding: 0; border: 0; min-width: 0; }
+.rpick .chip { position: relative; }
+.rpick .chip:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-soft-ink); }
+.rpick .chip:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* 重日量日分開看、幾下最重 */
+.lift-pick--rid { margin-top: var(--space-sm); }
+.gline--1 { stroke: var(--color-ink-2); stroke-width: 2; stroke-dasharray: 5 4; }
+.gline--2 { stroke: var(--color-ink); stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
+.gdot--1 { fill: var(--color-paper-2); stroke: var(--color-ink-2); stroke-width: 2; }
+.gdot--2 { fill: var(--color-ink); stroke: var(--color-paper-2); stroke-width: 1; }
+.gkey { display: grid; gap: var(--space-xs); margin: var(--space-xs) 0 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.gkey li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: var(--space-xs); }
+.gkey b { display: grid; justify-items: end; font-weight: 500; font-variant-numeric: tabular-nums; }
+.gkey small { font-weight: 400; color: var(--color-ink-2); }
+.lift__best .is-est b { font-weight: 400; color: var(--color-ink-2); }
+/* 複製課表 */
+.sheet__copy { width: 100%; margin-top: var(--space-lg); }
+.sheet__copy + .sheet__del { margin-top: var(--space-xs); }
