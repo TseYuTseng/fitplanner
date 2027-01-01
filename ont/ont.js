@@ -221,6 +221,7 @@
     s.plans.forEach((p) => { if (!Array.isArray(p.order)) p.order = [...DEFAULT_ORDER]; p.meals ||= {}; });
     s.week ||= [...SEED_WEEK];
     s.dayPlan ||= {};
+    s.okDays = Object.fromEntries(Object.keys(s.okDays || {}).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).map((d) => [d, true])); // 吃得少但確定記完的日子
     s.notes ||= {}; // "date|meal" 或 "date|day" → { text, photos: [照片編號，圖片在 IndexedDB] }
     s.water ||= {}; // date → ml
     s.waterGoal ??= 2000;
@@ -382,6 +383,9 @@
   const planTotal = (p) => p.order.reduce((a, m) => a + planMeal(p, m), 0);
   const dayTargets = (date) => { const p = planFor(date); return Object.fromEntries(CATS.map((c) => [c.id, planCat(p, c.id)])); };
   const dailyTotal = (date) => planTotal(planFor(date));
+  // 過完的日子吃不到目標的一半，多半是忘了記，先不算進平均。使用者說「那天就吃這些」就照算
+  const lowDay = (date) => { const g = dailyTotal(date), e = sum(eaten(date)); return date < today() && e > 0 && e < g / 2; };
+  const missDay = (date) => lowDay(date) && !state.okDays[date];
   const mealTarget = (date, meal) => planMeal(planFor(date), meal);
   const mealCats = (p, meal) => CATS.filter((c) => p.meals[meal]?.[c.id]).map((c) => `${c.short} ${fmt(p.meals[meal][c.id])}`).join('，') || '沒有安排';
   const planTitle = (p) => `${esc(p.name)}${p.demo ? ' <span class="badge">示範</span>' : ''}`;
@@ -650,12 +654,8 @@
       <circle class="ring__track" cx="90" cy="90" r="${R}" stroke-dasharray="${ARC} ${C}" transform="rotate(135 90 90)"/>
       <circle class="ring__bar" cx="90" cy="90" r="${R}" stroke-dasharray="${ARC} ${C}" stroke-dashoffset="${ARC * (1 - Math.min(p, 1))}" transform="rotate(135 90 90)"/>
     </svg>`;
-  const r2 = 13, c2 = 2 * Math.PI * r2;
-  const miniRing = (p) => `<svg viewBox="0 0 32 32" aria-hidden="true">
-      <circle class="t" cx="16" cy="16" r="${r2}"/>
-      <circle class="b" cx="16" cy="16" r="${r2}" stroke-dasharray="${c2}" stroke-dashoffset="${c2 * (1 - Math.min(p, 1))}"/>
-    </svg>`;
-
+  // 六大類一條一類，首頁和日記共用
+  const sixBars = (date) => { const tg = dayTargets(date), t = eaten(date); return `<ul class="six" aria-label="六大類，已吃和目標">${CATS.map((c) => { const e = t[c.id], g = tg[c.id] || 0; return `<li data-cat="${c.id}" ${e > g ? 'data-over' : ''}><i aria-hidden="true"><i style="--p: ${g ? Math.min(1, e / g) : e ? 1 : 0}"></i></i><span>${c.short.slice(0, 2)}</span><b>${fmt(e)}/${fmt(g)}</b></li>`; }).join('')}</ul>`; };
   const dashboard = (date) => {
     const plan = planFor(date);
     const chip = `<button class="chip" type="button" data-pick-plan="${date}" aria-label="${date === today() ? '今天' : longDate(date)}的日程：${esc(plan.name)}${state.dayPlan[date] ? '（單日更換）' : ''}，點一下更換">${icon('event', 18)}<span>${esc(plan.name)}</span>${icon('down', 18)}</button>`;
@@ -664,23 +664,18 @@
     }
     const tg = dayTargets(date);
     const t = eaten(date), had = sum(t), goal = dailyTotal(date), left = goal - had, over = left < 0;
+    // 下一餐先補哪一類：差最多份的。都夠了就說超過最多的
+    const gap = CATS.map((c) => [c.short, (tg[c.id] || 0) - t[c.id]]).sort((a, b) => b[1] - a[1]), [most, least] = [gap[0], gap.at(-1)];
+    const need = most[1] > 0 ? `<p>還差最多<b>${most[0]} ${fmt(most[1])} <small>份</small></b></p>` : least[1] < 0 ? `<p>超過最多<b>${least[0]} ${fmt(-least[1])} <small>份</small></b></p>` : '<p>六大類<b>都剛好</b></p>';
     return `<section class="dash" ${over ? 'data-over' : ''} aria-label="${date === today() ? '今日' : longDate(date)}份數總覽">
       <div class="dash__top">${chip}<a class="icon-btn" href="#profile/plans" aria-label="日程與課表">${icon('info', 22)}</a></div>
       <div class="dash__row">
-        <div class="dash__side"><svg aria-hidden="true"><use href="#i-add"/></svg><b>${fmt(had)}</b><span>已吃</span></div>
         <div class="ring">${bigRing(goal ? had / goal : 0)}
           <div class="ring__center"><b>${fmt(Math.abs(left))}</b><span>${over ? '份超過' : '份可吃'}</span></div>
         </div>
-        <div class="dash__side"><svg aria-hidden="true"><use href="#i-diary"/></svg><b>${fmt(goal)}</b><span>目標</span></div>
+        <div class="dash__txt"><p>已吃<b>${fmt(had)} <small>/ ${fmt(goal)} 份</small></b></p>${need}</div>
       </div>
-      <ul class="minis" aria-label="六大類">
-        ${CATS.map((c) => {
-          const g = tg[c.id] || 0;
-          const e = t[c.id], rest = g - e;
-          const main = rest < 0 ? `<small>超過</small> ${fmt(-rest)} <small>份</small>` : !g ? '<small>沒有安排</small>' : rest === 0 ? '<small>吃完了</small>' : `<small>還有</small> ${fmt(rest)} <small>份</small>`;
-          return `<li class="mini" data-cat="${c.id}" ${rest < 0 ? 'data-over' : ''}>${miniRing(g ? e / g : e ? 1 : 0)}<span class="mini__txt"><span>${c.short}</span><b>${main}</b><span>已吃 ${fmt(e)}/${fmt(g)}</span></span></li>`;
-        }).join('')}
-      </ul>
+      ${sixBars(date)}
       ${state.showKcal ? (() => {
         const k = dayKcal(date), g = planKcal(plan);
         return `<p class="dash__kcal"><span>估算熱量</span><b>約 ${Math.round(k).toLocaleString('zh-TW')}<small> / ${Math.round(g).toLocaleString('zh-TW')} kcal</small></b></p>`;
@@ -800,8 +795,10 @@
     const wSub = kg != null
       ? (tgt ? (Math.abs(kg - tgt) < 0.05 ? '已到目標' : `離目標 ${Math.round(Math.abs(kg - tgt) * 10) / 10} kg`) : `${shortDate(date)}已記`)
       : (last ? `上次 ${shortDate(last.date)}` : '點一下記錄');
+    // 首頁看 7 天平均，不會被一天的起伏嚇到；日記看那一天量的
+    const avg = all ? null : weekKgs(1)[0];
     return `<div class="quick ${all ? '' : 'quick--home'}">
-      ${workoutCard(date)}
+      ${workoutCard(date, !all)}
       <section class="qcard" aria-labelledby="qw-${date}">
         <button class="qcard__main" type="button" data-water-open="${date}">
           <span class="qcard__head" id="qw-${date}">${icon('water', 20)}喝水</span>
@@ -813,8 +810,8 @@
       <section class="qcard" aria-labelledby="qk-${date}">
         <button class="qcard__main" type="button" data-weight-open="${date}">
           <span class="qcard__head" id="qk-${date}">${icon('scale', 20)}體重</span>
-          <b>${kg ?? (last ? last.kg : '－')}<small> kg</small></b>
-          ${!all && kg != null ? '' : `<span class="qcard__sub">${wSub}</span>`}
+          <b>${avg != null ? r1(avg) : kg ?? (last ? last.kg : '－')}<small> kg</small></b>
+          <span class="qcard__sub">${avg != null ? `7 天平均，${kg != null ? '今天' : mdOf(last.date)} ${kg ?? last.kg}` : wSub}</span>
         </button>
       </section>
       ${metricCards(date, all)}
@@ -839,8 +836,10 @@
   };
   // 照課表練的顯示課表名稱和組數，其他顯示運動名稱
   const workoutText = (w) => { const s = w.sid && sessionById(w.sid); return s ? `${esc(s.name)} ${sessionSets(s)} 組 ${w.min} 分` : `${workoutType(w.type).name} ${w.min} 分`; };
-  const workoutCard = (date) => {
-    const ws = workoutsOn(date), kcal = burnText(date), day = date === today() ? '今天' : shortDate(date);
+  const workoutCard = (date, home) => {
+    const ws = workoutsOn(date); // 首頁還沒運動時只留一行
+    if (home && !ws.length) return `<button class="qrow" type="button" data-workout-new="${date}">${icon('workout', 20)}<span>運動<small>今天還沒記</small></span><span class="qrow__add">${icon('add', 18)}記錄</span></button>`;
+    const kcal = burnText(date), day = date === today() ? '今天' : shortDate(date);
     const sub = ws.length ? ws.map(workoutText).join('，') : '有手錶就填手錶的活動卡路里';
     const nudge = trainingNudge(date);
     return `<section class="qcard qcard--wide" aria-labelledby="qx-${date}">
@@ -1327,7 +1326,7 @@
     if (!state.sessions.length) return '';
     const rows = muscleRows(), top = rows.filter((r) => r.n === rows[0].n), names = top.map((r) => r.name).join('、');
     if (top.length === rows.length && top[0].n === Infinity) return `<a class="mhint" href="#muscles"><span>肌群狀態</span>${icon('right', 20)}</a>`;
-    return `<a class="mhint" href="#muscles"><span>${top[0].n === Infinity ? `還沒練過：<b>${names}</b>` : `最久沒練：<b>${names}</b>，${agoText(top[0].n)}`}</span>${icon('right', 20)}</a>`;
+    return `<a class="mhint" href="#muscles"><span>${top[0].n === Infinity ? `${top.some((r) => r.h.length) ? '沒有直接練' : '還沒練過'}：<b>${names}</b>` : `最久沒練：<b>${names}</b>，${agoText(top[0].n)}`}</span>${icon('right', 20)}</a>`;
   };
   const trainCard = () => {
     const T = state.training;
@@ -2046,6 +2045,8 @@
   /* 肌群狀態（#muscles）：每個部位多久沒練、最近 7 天做了幾組。全部由練完的紀錄算出來，不猜恢復程度。
      天數只看主要練的部位；組數把幫忙出力的部位算半組，和「趨勢」一樣。有氧、間歇、伸展不算 */
   const daysAgo = (d) => Math.max(0, Math.round((parse(today()) - parse(d)) / 864e5));
+  // 幫忙出力過、但沒有當主要部位練，不能說沒練過
+  const rowAgo = (r) => (r.n === Infinity && r.h.length ? '沒有直接練' : agoText(r.n));
   const agoText = (n) => (n === Infinity ? '還沒練過' : n === 0 ? '今天' : n === 1 ? '昨天' : `${n} 天前`);
   // 回傳細分肌群、部位、'no'（不算）或 null（自己取名，還沒選）
   const muscleOf = (id) => {
@@ -2071,14 +2072,14 @@
     const own = ownMoves(), left = needPart().length;
     return `<dl class="mstats">${[['上次訓練', agoText(daysAgo(sessionsDesc()[0].date))], ['7 天內練了', `${days.size}<small> 天</small>`], ['7 天內做了', `${rows.reduce((a, r) => a + r.sets, 0)}<small> 組</small>`]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
       <div class="mhead"><h2>最久沒練在前</h2><span class="wk wk--head" aria-hidden="true">${week.map((k) => `<i>${k ? wd(k) : '今'}</i>`).join('')}</span></div>
-      <ul class="irows">${rows.map((r) => `<li><button class="irow mrow" type="button" data-muscle="${r.name}" aria-label="${r.name}，${agoText(r.n)}，最近 7 天 ${r1(r.all)} 組"><span class="irow__txt"><span class="irow__name">${r.name}</span><span class="mrow__ago">${agoText(r.n)}</span></span><span class="wk" aria-hidden="true">${week.map((k) => `<i ${r.l.some((x) => x.n === k) ? 'class="on"' : ''}></i>`).join('')}</span><span class="mrow__sets"><b>${r1(r.all)}</b> 組</span>${icon('right', 20)}</button></li>`).join('')}</ul>
+      <ul class="irows">${rows.map((r) => `<li><button class="irow mrow" type="button" data-muscle="${r.name}" aria-label="${r.name}，${rowAgo(r)}，最近 7 天 ${r1(r.all)} 組"><span class="irow__txt"><span class="irow__name">${r.name}</span><span class="mrow__ago">${rowAgo(r)}</span></span><span class="wk" aria-hidden="true">${week.map((k) => `<i ${r.l.some((x) => x.n === k) ? 'class="on"' : ''}></i>`).join('')}</span><span class="mrow__sets"><b>${r1(r.all)}</b> 組</span>${icon('right', 20)}</button></li>`).join('')}</ul>
       <p class="list-note mnote">方格是最近 7 天，有顏色代表那天練過。幫忙出力的部位，1 組算半組。</p>
       ${own.length ? `<ul class="irows"><li><button class="irow irow--add mfix" type="button" data-part-open>${icon('info', 20)}<span class="irow__txt"><span class="irow__name">${left ? `${left} 個動作還沒選部位` : `${own.length} 個自己取名的動作`}</span><span class="irow__sub">${left ? '選好才會算進來' : '可以改練的部位'}</span></span>${icon('right', 20)}</button></li></ul>` : ''}`;
   };
   const muscleInfo = () => openSheet(`<h2 id="sheet-title">怎麼算的</h2><ul class="minfo">
       <li>天數和組數都來自你練完的紀錄。7 天內包含今天。</li>
       <li>主要練的部位，1 組算 1 組。幫忙出力的部位，1 組算半組。例如臥推 4 組：胸 4 組，肩和手臂各 2 組。</li>
-      <li>天數和方格只看主要練的部位。</li>
+      <li>天數和方格只看主要練的部位。只幫忙出力過的，會寫「沒有直接練」。</li>
       <li>自己取名的動作，只算你選的那個部位。</li>
       <li>有氧、間歇和伸展不算。</li>
       <li>這裡只看多久沒練，不判斷肌肉恢復了沒。</li></ul>
@@ -2087,7 +2088,7 @@
     const r = muscleRows().find((x) => x.name === name), seen = new Set(), last = r.l.filter((x) => !seen.has(x.m) && seen.add(x.m));
     const subs = PARTS[name].map((mu) => [mu, r.l.filter((x) => x.mu === mu)]), whole = r.l.filter((x) => x.mu === name);
     if (whole.length) subs.push(['沒有細分', whole]);
-    openSheet(`<h2 id="sheet-title">${name}</h2><p class="sheet__sub">${r.l.length ? `${agoText(r.n)}練過，最近 7 天 ${r1(r.all)} 組` : r.all ? `最近 7 天 ${r1(r.all)} 組` : '還沒練過'}</p>${r.all > r.sets ? `<p class="sheet__sub">主要練 ${r.sets} 組，幫忙出力算 ${r1(r.all - r.sets)} 組</p>` : ''}
+    openSheet(`<h2 id="sheet-title">${name}</h2><p class="sheet__sub">${r.l.length ? `${agoText(r.n)}練過，最近 7 天 ${r1(r.all)} 組` : r.all ? `沒有直接練，最近 7 天 ${r1(r.all)} 組` : rowAgo(r)}</p>${r.all > r.sets ? `<p class="sheet__sub">主要練 ${r.sets} 組，幫忙出力算 ${r1(r.all - r.sets)} 組</p>` : ''}
       ${PARTS[name].length > 1 && r.l.length ? `<h3 class="sheet__h3">細分</h3><ul class="wlist">${subs.map(([mu, l]) => `<li><span>${mu}</span><b>${l.length ? `${agoText(l[0].n)}，${setsOf(l)} 組` : '還沒練過'}</b></li>`).join('')}</ul>` : ''}
       ${last.length ? `<h3 class="sheet__h3">練過的動作</h3><ul class="wlist wlist--x">${last.map((x) => `<li><span>${esc(moveName(x.m))}<small>${shortDate(x.date)}，${x.sets.length} 組</small></span><b>${topText(x.m, topOf(x.m, x.sets))}</b><button class="icon-btn" type="button" data-lift-open="${x.m}" aria-label="${esc(moveName(x.m))}的過去紀錄">${icon('right', 20)}</button></li>`).join('')}</ul>` : ''}
       <div class="sheet__actions sheet__actions--split"><button class="btn ${r.sets ? 'btn--text' : 'btn--tonal'}" type="button" data-muscle-add="${name}">${icon('add')}加${name}動作到課表</button><button class="btn btn--text" type="button" data-sheet-close>關閉</button></div>`, true);
@@ -2117,7 +2118,7 @@
 
   /* 趨勢（#trends/飲食、訓練、體重、習慣）：全部由已經記下的資料算出來。今天還沒過完，不算進平均 */
   const TR_TABS = { food: '飲食', train: '訓練', weight: '體重', habit: '習慣' };
-  const tr = { off: { food: 0, train: 0, weight: 0, habit: 0 }, food: 7, kg: 28, kind: 'eat', span: 4, pick: null, cat: null };
+  const tr = { off: { food: 0, train: 0, weight: 0, habit: 0 }, food: 7, kg: 28, hab: 28, kind: 'eat', span: 4, pick: null, cat: null };
   const agoIso = (k) => { const d = parse(today()); d.setDate(d.getDate() - k); return iso(d); };
   const mdOf = (s) => { const d = parse(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
   const wdOf = (s) => (s === today() ? '今' : '日一二三四五六'[parse(s).getDay()]);
@@ -2140,34 +2141,38 @@
   const trFood = () => {
     if (!state.logs.length) return trEmpty('還沒有飲食紀錄', '記下第一餐，這裡就會開始畫圖。', `<a class="btn" href="#add/${defaultMeal(today())}/${today()}">記一餐</a>`);
     const len = tr.food, week = len === 7, k0 = tr.off.food * len, logged = new Set(state.logs.map((l) => l.date));
-    const days = Array.from({ length: len }, (_, i) => { const k = k0 + len - 1 - i, date = agoIso(k); return { k, date, has: logged.has(date), e: eaten(date), g: dayTargets(date) }; });
-    const full = days.filter((x) => x.has && x.k), past = days.filter((x) => x.k).length;
+    const days = Array.from({ length: len }, (_, i) => { const k = k0 + len - 1 - i, date = agoIso(k); return { k, date, has: logged.has(date), miss: missDay(date), e: eaten(date), g: dayTargets(date) }; });
+    const full = days.filter((x) => x.has && x.k && !x.miss), past = days.filter((x) => x.k).length, missed = days.filter((x) => x.miss).length;
     const mean = (l, key) => Object.fromEntries(CATS.map((c) => [c.id, meanOf(l.map((x) => x[key][c.id]))]));
     // 圖上的一格：1 週是一天，4 週是一週的平均
     const slots = week ? days.map((x) => ({ ...x, part: !x.k, lab: wdOf(x.date), e: x.has ? x.e : null }))
-      : [0, 1, 2, 3].map((i) => { const l = days.slice(i * 7, i * 7 + 7), done = l.filter((x) => x.has && x.k), use = done.length ? done : l.filter((x) => x.has); return { i, date: l[0].date, to: l[6].date, n: use.length, part: !done.length, lab: mdOf(l[0].date), e: use.length ? mean(use, 'e') : null, g: use.length ? mean(use, 'g') : mean(l, 'g') }; });
+      : [0, 1, 2, 3].map((i) => { const l = days.slice(i * 7, i * 7 + 7), done = l.filter((x) => x.has && x.k && !x.miss), use = done.length ? done : l.filter((x) => x.has && !x.miss); return { i, date: l[0].date, to: l[6].date, n: use.length, part: !done.length, none: l.some((x) => x.miss) ? '沒記完' : '沒記', lab: mdOf(l[0].date), e: use.length ? mean(use, 'e') : null, g: use.length ? mean(use, 'g') : mean(l, 'g') }; });
     const range = trRange(`${mdOf(days[0].date)}～${mdOf(days.at(-1).date)}`, oldest([...logged]) > days[0].k, trSwitch('food', [[7, '1 週'], [28, '4 週']]));
     const none = days.every((x) => !x.has);
     if (none) return range + statCard('每天份數', '沒有紀錄', '這段時間沒有記飲食。');
 
     const pick = week ? days.find((x) => x.date === tr.pick) || full.at(-1) || days.at(-1) : null;
     const ticks = ticksOf(0, Math.max(...slots.flatMap((x) => [sum(x.g), x.e ? sum(x.e) : 0])), 4), H = 190, w = (SW - SL) / slots.length, y = (v) => ST + (1 - v / ticks.at(-1)) * (H - ST - SB), mid = (i) => SL + w * (i + 0.5);
-    const say = (x) => `${x.e ? `${x.n ? '平均' : ''}吃了 ${r1(sum(x.e))} 份` : '沒有記錄'}，目標 ${r1(sum(x.g))} 份`;
+    const say = (x) => `${x.e ? `${x.n ? '平均' : ''}吃了 ${r1(sum(x.e))} 份${x.miss ? '，可能沒記完' : ''}` : x.none === '沒記完' ? '可能沒記完' : '沒有記錄'}，目標 ${r1(sum(x.g))} 份`;
     const chart = `<div class="tplot"><svg class="stat__svg" viewBox="0 0 ${SW} ${H}" aria-hidden="true">${statGrid(ticks, y)}
-      ${slots.map((x, i) => { const c = mid(i), v = x.e ? sum(x.e) : 0, on = pick && x.date === pick.date, gy = y(sum(x.g)), vy = gy < y(v) && gy > y(v) - 24 ? gy : y(v); /* 數字會壓到目標線時，移到線的上面 */ return `${v ? statCol(c - 11, 22, y(v), y(0), x.part ? 'tbar-part' : 'stat__bar') : `<text class="wchart__lab" x="${c}" y="${y(0) - 8}" text-anchor="middle">${x.e ? '0' : '沒記'}</text>`}${sum(x.g) ? `<line class="tgoal" x1="${c - 17}" x2="${c + 17}" y1="${y(sum(x.g))}" y2="${y(sum(x.g))}"/>` : ''}${v && (on || !week) ? `<text class="stat__val" x="${c}" y="${vy - 7}" text-anchor="middle">${r1(v)}</text>` : ''}<text class="wchart__lab ${on ? 'tlab-on' : ''}" x="${c}" y="${H - 6}" text-anchor="middle">${x.lab}</text>`; }).join('')}</svg>
+      ${slots.map((x, i) => { const c = mid(i), v = x.e ? sum(x.e) : 0, on = pick && x.date === pick.date, gy = y(sum(x.g)), vy = gy < y(v) && gy > y(v) - 24 ? gy : y(v); /* 數字會壓到目標線時，移到線的上面 */ return `${v ? statCol(c - 11, 22, y(v), y(0), x.miss ? 'tmiss' : x.part ? 'tbar-part' : 'stat__bar') : `<text class="wchart__lab" x="${c}" y="${y(0) - 8}" text-anchor="middle">${x.e ? '0' : x.none || '沒記'}</text>`}${sum(x.g) ? `<line class="tgoal" x1="${c - 17}" x2="${c + 17}" y1="${y(sum(x.g))}" y2="${y(sum(x.g))}"/>` : ''}${x.miss ? `<text class="wchart__lab" x="${c}" y="${y(v) - 7}" text-anchor="middle">沒記完</text>` : v && (on || !week) ? `<text class="stat__val" x="${c}" y="${vy - 7}" text-anchor="middle">${r1(v)}</text>` : ''}<text class="wchart__lab ${on ? 'tlab-on' : ''}" x="${c}" y="${H - 6}" text-anchor="middle">${x.lab}</text>`; }).join('')}</svg>
       <div class="tplot__hit" style="--l: ${SL / SW}">${slots.map((x) => (week ? `<button type="button" data-tr-pick="${x.date}" aria-pressed="${x.date === pick.date}" aria-label="${longDate(x.date)}，${say(x)}"></button>` : `<button type="button" data-tr-week="${x.i}" aria-label="${mdOf(x.date)}到 ${mdOf(x.to)}，${say(x)}，看這一週"></button>`)).join('')}</div></div>`;
     const met = full.filter((x) => { const g = sum(x.g); return g && Math.abs(sum(x.e) - g) <= g * 0.1; }).length;
     const diff = pick && r1(sum(pick.e) - sum(pick.g));
-    const row = !pick ? '' : `<button class="tpick" type="button" data-tr-day="${pick.date}"><span><b>${mdOf(pick.date)}，${pick.k ? `星期${wdOf(pick.date)}` : '今天'}</b><small>${pick.has ? `吃了 ${r1(sum(pick.e))} 份，目標 ${r1(sum(pick.g))} 份` : '沒有記錄，點這裡補記'}</small></span><span>${!pick.has ? '' : pick.k ? (diff ? `${diff > 0 ? '多' : '少'} ${Math.abs(diff)} 份` : '剛好') : diff > 0 ? `多 ${diff} 份` : `還有 ${Math.abs(diff)} 份`}</span>${icon('right', 20)}</button>`;
-    const dayCard = statCard(week ? '每天份數' : '每週平均份數', full.length ? `平均 ${r1(meanOf(full.map((x) => sum(x.e))))}<small> 份</small>` : '還沒有平均', full.length ? `目標平均 ${r1(meanOf(full.map((x) => sum(x.g))))} 份，${full.length} 天裡達標 ${met} 天` : '今天過完，才會算進平均。',
-      `${chart}${trKey([['k-bar', week ? '吃了' : '那週每天平均'], ...(slots.some((x) => x.part && x.e) ? [['k-part', '今天（還沒過完）']] : []), ['k-goal', week ? '當天目標' : '目標']])}${row}${week ? '' : statRef('點一根長條，看那一週的每一天。')}`)
-      + `<p class="list-note tnote">平均只算有記錄的日子：${k0 ? '這' : '前'} ${past} 天裡記了 ${full.length} 天。總份數在目標 ±10% 內算達標。</p>`;
+    // 可能沒記完的那天：補記，或確認就吃這些
+    const meals = pick?.miss && [...new Set(state.logs.filter((l) => l.date === pick.date).map((l) => slot(l.meal).name))];
+    const fix = pick?.miss && `<div class="tmissed"><p><b>${mdOf(pick.date)}，星期${wdOf(pick.date)}，可能沒記完</b><small>${meals.length < 3 ? `只記了${meals.map(esc).join('、')} ` : '只有 '}${r1(sum(pick.e))} 份，目標 ${r1(sum(pick.g))} 份</small></p><div><button class="btn btn--tonal" type="button" data-tr-day="${pick.date}">補記那天</button><button class="btn btn--text" type="button" data-tr-ok="${pick.date}">那天就吃這些</button></div></div>`;
+    const undo = pick && lowDay(pick.date) && state.okDays[pick.date] ? `<button class="btn btn--text tundo" type="button" data-tr-ok="${pick.date}">改回可能沒記完</button>` : '';
+    const row = !pick ? '' : fix || `<button class="tpick" type="button" data-tr-day="${pick.date}"><span><b>${mdOf(pick.date)}，${pick.k ? `星期${wdOf(pick.date)}` : '今天'}</b><small>${pick.has ? `吃了 ${r1(sum(pick.e))} 份，目標 ${r1(sum(pick.g))} 份` : '沒有記錄，點這裡補記'}</small></span><span>${!pick.has ? '' : pick.k ? (diff ? `${diff > 0 ? '多' : '少'} ${Math.abs(diff)} 份` : '剛好') : diff > 0 ? `多 ${diff} 份` : `還有 ${Math.abs(diff)} 份`}</span>${icon('right', 20)}</button>${undo}`;
+    const dayCard = statCard(week ? '每天份數' : '每週平均份數', full.length ? `平均 ${r1(meanOf(full.map((x) => sum(x.e))))}<small> 份</small>` : '還沒有平均', full.length ? `目標平均 ${r1(meanOf(full.map((x) => sum(x.g))))} 份，${full.length} 天裡達標 ${met} 天` : missed ? '可能沒記完的日子不算進平均。' : '今天過完，才會算進平均。',
+      `${chart}${trKey([['k-bar', week ? '吃了' : '那週每天平均'], ...(slots.some((x) => x.part && x.e) ? [['k-part', '今天（還沒過完）']] : []), ['k-goal', week ? '當天目標' : '目標'], ...(week && missed ? [['k-miss', '可能沒記完，不算進平均']] : [])])}${row}${week ? '' : statRef('點一根長條，看那一週的每一天。')}`)
+      + `<p class="list-note tnote">平均只算${missed ? '記滿' : '有記錄'}的日子：${k0 ? '這' : '前'} ${past} 天裡${missed ? `記滿 ${full.length} 天，${missed} 天可能沒記完（吃不到目標的一半）` : `記了 ${full.length} 天`}。總份數在目標 ±10% 內算達標。</p>`;
     if (!full.length) return range + dayCard;
 
     const cat = CATS.map((c) => { const e = meanOf(full.map((x) => x.e[c.id])), g = meanOf(full.map((x) => x.g[c.id])); return { ...c, e, g, low: full.filter((x) => x.e[c.id] < x.g[c.id] - 0.01).length }; });
     const short = cat.filter((c) => c.g && c.e < c.g - 0.01).sort((a, b) => a.e / a.g - b.e / b.g), worst = short[0], open = tr.cat ?? worst?.id, SC = 1.6;
     const sub = (c) => { const m = Math.max(...slots.flatMap((x) => [x.g[c.id], x.e?.[c.id] ?? 0])) || 1, h = 64, yy = (v) => 8 + (1 - v / m) * (h - 8), sw = 334 / slots.length;
-      return `<svg class="stat__svg tsub" viewBox="0 0 334 86" ${tipAttr(slots.map((x, i) => [sw * (i + 0.5), yy(x.e?.[c.id] ?? 0), week ? tipDay(x.date) : `${mdOf(x.date)} 起那週`, x.e ? `${r1(x.e[c.id])} 份` : '沒記', ...(x.g[c.id] ? [`目標 ${r1(x.g[c.id])} 份`] : [])]), h)} role="img" aria-label="${c.name}：${slots.map((x) => `${week ? longDate(x.date) : `${mdOf(x.date)} 起`} ${x.e ? `${r1(x.e[c.id])} 份` : '沒記'}`).join('，')}"><line class="wchart__grid" x1="0" x2="334" y1="${h}" y2="${h}"/>${slots.map((x, i) => { const cx = sw * (i + 0.5); return `${x.e?.[c.id] ? statCol(cx - 9, 18, yy(x.e[c.id]), h, `tcat tcat--${c.id} ${x.part ? 'tcat--part' : ''}`) : ''}${x.g[c.id] ? `<line class="tgoal" x1="${cx - 14}" x2="${cx + 14}" y1="${yy(x.g[c.id])}" y2="${yy(x.g[c.id])}"/>` : ''}<text class="wchart__lab" x="${cx}" y="82" text-anchor="middle">${x.lab}${x.e ? '' : ' 沒記'}</text>`; }).join('')}</svg>`; };
+      return `<svg class="stat__svg tsub" viewBox="0 0 334 86" ${tipAttr(slots.map((x, i) => [sw * (i + 0.5), yy(x.e?.[c.id] ?? 0), week ? tipDay(x.date) : `${mdOf(x.date)} 起那週`, x.e ? `${r1(x.e[c.id])} 份${x.miss ? '（沒記完）' : ''}` : x.none || '沒記', ...(x.g[c.id] ? [`目標 ${r1(x.g[c.id])} 份`] : [])]), h)} role="img" aria-label="${c.name}：${slots.map((x) => `${week ? longDate(x.date) : `${mdOf(x.date)} 起`} ${x.e ? `${r1(x.e[c.id])} 份` : '沒記'}`).join('，')}"><line class="wchart__grid" x1="0" x2="334" y1="${h}" y2="${h}"/>${slots.map((x, i) => { const cx = sw * (i + 0.5); return `${x.e?.[c.id] ? statCol(cx - 9, 18, yy(x.e[c.id]), h, x.miss ? 'tmiss' : `tcat tcat--${c.id} ${x.part ? 'tcat--part' : ''}`) : ''}${x.g[c.id] ? `<line class="tgoal" x1="${cx - 14}" x2="${cx + 14}" y1="${yy(x.g[c.id])}" y2="${yy(x.g[c.id])}"/>` : ''}<text class="wchart__lab" x="${cx}" y="82" text-anchor="middle">${x.lab}${x.e ? '' : ` ${x.none || '沒記'}`}</text>`; }).join('')}</svg>`; };
     const catCard = statCard('六大類平均', worst ? `最不夠：${worst.name}` : '六大類都吃到目標', worst ? `${full.length} 天裡有 ${worst.low} 天沒吃到目標` : `${full.length} 天平均`,
       `<ul class="tcats">${cat.map((c) => { const on = c.id === open; return `<li><button type="button" data-tr-cat="${c.id}" aria-expanded="${on}"><span>${c.name}</span><span class="tcats__v"><b>${r1(c.e)}</b>${c.g ? ` / ${r1(c.g)} 份` : ' 份，沒有目標'}</span>${icon(on ? 'up' : 'down', 20)}</button><span class="tmeter" aria-hidden="true"><i class="tcat--${c.id}" style="--w: ${c.g ? Math.min(c.e / c.g, SC) / SC : c.e ? 1 : 0}"></i>${c.g ? `<em style="--x: ${1 / SC}"></em>` : ''}</span>${on ? sub(c) : ''}</li>`; }).join('')}</ul>${trKey([['k-goal k-goal--v', '直線是目標，超過就是吃多了']])}`);
     return range + dayCard + catCard;
@@ -2217,6 +2222,26 @@
     const t = than(z.t, a.t, diff), seen = `${lastDot.k ? `${mdOf(agoIso(lastDot.k))} ` : '今天'}量到 ${r1(lastDot.v)}${gap}${unit}`;
     return statCard(`${name}趨勢`, `${r1(z.t)}<small> ${unit}</small>`, a === z || dots.length < 2 ? `${seen}，量兩天以上才能比較` : `${t === '一樣' ? `和 ${mdOf(agoIso(a.k))} 一樣` : `比 ${mdOf(agoIso(a.k))} ${t}`}，${seen}`, chart + trKey([['k-line', '7 天平均'], ['k-dot', '每天量的']]) + `<p class="stat__hint">手指在圖上滑動，可以看每天的數字</p>`);
   };
+  // 上面體重（7 天平均）、下面份數，同一個日期上下對齊。兩個單位不同，所以分兩張畫，不疊在一起
+  const trBoth = (pts, k0) => {
+    const len = pts.length, size = len > 28 ? 7 : 1, n = len / size, step = (SW - SL) / len, sw = step * size, logged = new Set(state.logs.map((l) => l.date));
+    const days = pts.map((p) => { const date = agoIso(p.k), has = logged.has(date); return { k: p.k, date, t: p.t, has, miss: has && missDay(date), e: has ? sum(eaten(date)) : 0, g: dailyTotal(date) }; });
+    const full = days.filter((x) => x.has && x.k && !x.miss), line = pts.filter((p) => p.t != null);
+    if (!full.length || line.length < 2) return '';
+    const a = line[0], z = line.at(-1), word = len > 28 ? '12 週' : '4 週', x = (i) => SL + step * (i + 0.5);
+    const T1 = ticksOf(Math.min(...line.map((p) => p.t)), Math.max(...line.map((p) => p.t)), 2), H1 = 112, y1 = (v) => 10 + ((T1.at(-1) - v) / (T1.at(-1) - T1[0])) * (H1 - 20);
+    const runs = days.reduce((l, d, i) => { if (d.t == null) l.push([]); else l.at(-1).push(`${x(i).toFixed(1)},${y1(d.t).toFixed(1)}`); return l; }, [[]]).filter((l) => l.length > 1);
+    // 下面那張的一格：4 週是一天，12 週是一週的平均
+    const slots = Array.from({ length: n }, (_, i) => { const l = days.slice(i * size, (i + 1) * size); if (size === 1) return l[0]; const f = l.filter((d) => d.has && d.k && !d.miss); return { k: l[0].k, date: l[0].date, t: l.at(-1).t, has: !!f.length, miss: false, full: true, e: f.length ? meanOf(f.map((d) => d.e)) : 0, g: meanOf(l.map((d) => d.g)) }; });
+    const T2 = ticksOf(0, Math.max(1, ...slots.flatMap((d) => [d.e, d.g])), 2), H2 = 126, y2 = (v) => 8 + (1 - v / T2.at(-1)) * (H2 - 8 - SB), c = (i) => SL + sw * (i + 0.5), bw = Math.min(20, sw * 0.66);
+    const name = (d) => (size === 1 ? tipDay(d.date) : `${mdOf(d.date)} 起那週`), ate = (d) => (d.has ? `${size === 1 ? '' : '平均 '}${r1(d.e)} 份${d.miss ? '（沒記完）' : ''}` : '沒記飲食'), kgOf = (d) => (d.t == null ? '沒有量體重' : `體重平均 ${r1(d.t)} kg`);
+    const tip = (f, b) => tipAttr(slots.map((d, i) => [c(i), f(d), name(d), ate(d), kgOf(d)]), b), marks = [0, Math.round((n - 1) / 3), Math.round(((n - 1) * 2) / 3), n - 1];
+    return statCard('份數和體重', `平均 ${r1(meanOf(full.map((d) => d.e)))}<small> 份</small>`, `${k0 ? '那' : '這'} ${word}體重${than(z.t, a.t, 'kg').replace(/^一樣$/, '沒變')}`,
+      `<p class="stat__cap">體重（7 天平均，kg）</p><svg class="stat__svg" viewBox="0 0 ${SW} ${H1}" ${tip((d) => (d.t == null ? H1 - 10 : y1(d.t)), H1 - 10)} role="img" aria-label="體重 7 天平均，從 ${r1(a.t)} 公斤到 ${r1(z.t)} 公斤">${statGrid(T1, y1)}${runs.map((l) => `<polyline class="tline" points="${l.join(' ')}"/>`).join('')}</svg>
+      <p class="stat__cap">${size === 1 ? '每天份數' : '每週平均份數'}</p><svg class="stat__svg" viewBox="0 0 ${SW} ${H2}" ${tip((d) => y2(d.e), H2 - SB)} role="img" aria-label="${size === 1 ? '每天' : '每週平均'}份數，平均 ${r1(meanOf(full.map((d) => d.e)))} 份">${statGrid(T2, y2)}${slots.map((d, i) => `${d.e ? statCol(c(i) - bw / 2, bw, y2(d.e), y2(0), d.miss ? 'tmiss' : !d.full && !d.k ? 'tbar-part' : 'stat__bar') : ''}${d.g ? `<line class="tgoal" x1="${c(i) - sw / 2}" x2="${c(i) + sw / 2}" y1="${y2(d.g)}" y2="${y2(d.g)}"/>` : ''}`).join('')}${marks.map((i) => `<text class="wchart__lab" x="${i === n - 1 ? SW : c(i)}" y="${H2 - 6}" text-anchor="${i === n - 1 ? 'end' : 'middle'}">${slots[i].k ? mdOf(slots[i].date) : '今天'}</text>`).join('')}</svg>
+      ${trKey([['k-goal', '目標份數'], ...(size === 1 && days.some((d) => d.miss) ? [['k-miss', '可能沒記完，不算進平均']] : [])])}`)
+      + '<p class="list-note tnote">兩張圖的日期上下對齊。體重也會受水分和鹽影響，看幾週的方向比看一天準。</p>';
+  };
   const trWeight = () => {
     const kgs = new Map(state.weights.filter((w) => w.date <= today()).map((w) => [daysAgo(w.date), w.kg])), addKg = `<button class="btn btn--tonal" type="button" data-weight-open>${icon('add', 20)}記體重</button>`;
     if (!kgs.size) return trEmpty('還沒有體重紀錄', '量兩天以上，這裡就會畫出趨勢。', addKg);
@@ -2227,7 +2252,7 @@
     const fats = new Map(state.weights.filter((w) => w.fat != null && w.date <= today()).map((w) => [daysAgo(w.date), w.fat])), fpts = ptsOf(fats);
     const fat = !fats.size ? '' : fpts.some((p) => p.v != null) ? trDaily(fpts, k0, { name: '體脂率', unit: '%', say: '%', diff: '個百分點' }) : statCard('體脂率趨勢', '沒有量', '這段時間沒有量體脂率。');
     const rows = Array.from({ length: n }, (_, i) => { const w = k0 / 7 + i, k = w * 7, m = W[w], p = W[w + 1], got = [0, 1, 2, 3, 4, 5, 6].filter((j) => kgs.has(k + j)).length; return `<li><span>${mdOf(agoIso(k + 6))}～${mdOf(agoIso(k))}<small>${got ? `量了 ${got} 天` : '沒有量'}</small></span><b>${m == null ? '－' : `${r1(m)} kg`}</b><span class="tweeks__d">${m == null || p == null ? '' : than(m, p, '').trim()}</span></li>`; }).slice(0, Math.max(1, Math.floor(far / 7) - k0 / 7 + 1)); // 還沒開始量的那幾週不列
-    return `${range}${card}${fat}<h2 class="list-head">每 7 天平均體重</h2><ul class="tweeks">${rows.join('')}</ul><p class="list-note tnote">右邊的數字是和前 7 天比，單位是 kg。</p>${k0 ? '' : trGoal()}`;
+    return `${range}${card}${dots.length ? trBoth(pts, k0) : ''}${fat}<h2 class="list-head">每 7 天平均體重</h2><ul class="tweeks">${rows.join('')}</ul><p class="list-note tnote">右邊的數字是和前 7 天比，單位是 kg。</p>${k0 ? '' : trGoal()}`;
   };
   /* 目標進度：近 8 週，每根長條是那週平均離目標還有多少 */
   const trGoal = () => {
@@ -2245,29 +2270,33 @@
       + `<p class="list-note tnote">用每 7 天的平均算，不會預估哪一天到。目標體重是你或營養師填的，可以在「個人」的「身高與目標」修改。</p>`;
   };
 
-  /* 習慣：這個月哪幾天有記。運動包含練完的課表和手動記的運動 */
+  /* 習慣：最近 4 週（星期一開始）或一整個月，哪幾天有記。運動包含練完的課表和手動記的運動 */
   const TR_KINDS = { eat: ['飲食', () => state.logs], kg: ['體重', () => state.weights], move: ['運動', () => [...state.sessions, ...state.workouts]] };
   const trHabit = () => {
-    const T = parse(today()), first = new Date(T.getFullYear(), T.getMonth() - tr.off.habit, 1), y = first.getFullYear(), m = first.getMonth(), size = new Date(y, m + 1, 0).getDate(), upto = tr.off.habit ? size : T.getDate();
-    const days = Object.fromEntries(Object.entries(TR_KINDS).map(([id, [, get]]) => [id, new Set(get().map((x) => x.date))])), at = (d, mm = m) => iso(new Date(y, mm, d)), prevSize = new Date(y, m, 0).getDate(), prevName = `${new Date(y, m - 1, 1).getMonth() + 1} 月`;
-    const count = (set, mm, to) => Array.from({ length: to }, (_, i) => at(i + 1, mm)).filter((s) => set.has(s)).length, on = days[tr.kind], hits = count(on, m, upto);
-    let run = 0, best = 0; for (let d = 1; d <= upto; d++) { run = on.has(at(d)) ? run + 1 : 0; best = Math.max(best, run); }
-    const word = TR_KINDS[tr.kind][0], far = oldest(Object.values(days).flatMap((s) => [...s])), same = tr.off.habit || upto === size ? '' : '同期';
-    const cells = Array.from({ length: size }, (_, i) => { const d = i + 1, s = at(d), has = on.has(s); return d > upto ? `<li class="is-next"><span>${d}</span></li>` : `<li class="${has ? 'is-on' : ''} ${s === today() ? 'is-now' : ''}"><button type="button" data-tr-open="${s}" aria-label="${longDate(s)}，${has ? `有記${word}` : `沒記${word}，點了可以補記`}">${d}</button></li>`; });
-    return trRange(`${y} 年 ${m + 1} 月`, far >= daysAgo(at(1)) + 1) + `<section class="stat"><div class="chips tpickers">${Object.entries(TR_KINDS).map(([id, [t]]) => `<button class="chip" type="button" data-tr-set="kind|${id}" aria-pressed="${id === tr.kind}">${t}</button>`).join('')}</div>
-        <p class="stat__big">記了 ${hits}<small> 天</small></p><p class="stat__sub">${tr.off.habit ? '這個月' : '這個月到今天'} ${upto} 天${best > 1 ? `，最長連續 ${best} 天` : ''}</p>
+    const T = parse(today()), off = tr.off.habit, month = !tr.hab, mon = (T.getDay() + 6) % 7, first = month ? new Date(T.getFullYear(), T.getMonth() - off, 1) : parse(agoIso(mon + 21 + off * 28));
+    const days = Object.fromEntries(Object.entries(TR_KINDS).map(([id, [, get]]) => [id, new Set(get().map((x) => x.date))])), on = days[tr.kind], word = TR_KINDS[tr.kind][0];
+    const from = (d, n) => Array.from({ length: n }, (_, i) => iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + i))), sizeOf = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const all = from(first, month ? sizeOf(first) : 28), past = all.filter((s) => s <= today()), upto = past.length, same = upto < all.length ? '同期' : '';
+    const pf = month ? new Date(first.getFullYear(), first.getMonth() - 1, 1) : new Date(first.getFullYear(), first.getMonth(), first.getDate() - 28), before = from(pf, month ? (same ? Math.min(upto, sizeOf(pf)) : sizeOf(pf)) : upto), prevName = month ? `${pf.getMonth() + 1} 月` : '前 4 週';
+    const count = (set, l) => l.filter((s) => set.has(s)).length, far = oldest(Object.values(days).flatMap((s) => [...s]));
+    let run = 0, best = 0; past.forEach((s) => { run = on.has(s) ? run + 1 : 0; best = Math.max(best, run); });
+    const cells = all.map((s, i) => { const d = parse(s).getDate(), lab = !month && (!i || d === 1) ? mdOf(s) : d, has = on.has(s); return s > today() ? `<li class="is-next"><span>${lab}</span></li>` : `<li class="${has ? 'is-on' : ''} ${s === today() ? 'is-now' : ''}"><button type="button" data-tr-open="${s}" aria-label="${longDate(s)}，${has ? `有記${word}` : `沒記${word}，點了可以補記`}">${lab}</button></li>`; });
+    const name = month ? (off ? `${first.getMonth() + 1} 月` : '這個月') : off ? '這 4 週' : '最近 4 週';
+    return trRange(month ? `${first.getFullYear()} 年 ${first.getMonth() + 1} 月` : `${mdOf(all[0])}～${mdOf(past.at(-1))}`, far > daysAgo(all[0]), trSwitch('hab', [[28, '4 週'], [0, '月']])) + `<section class="stat"><div class="chips tpickers">${Object.entries(TR_KINDS).map(([id, [t]]) => `<button class="chip" type="button" data-tr-set="kind|${id}" aria-pressed="${id === tr.kind}">${t}</button>`).join('')}</div>
+        <p class="stat__big">記了 ${count(on, past)}<small> 天</small></p><p class="stat__sub">${off ? (month ? '這個月' : '這 4 週') : `${name}到今天`} ${upto} 天${best > 1 ? `，最長連續 ${best} 天` : ''}</p>
         <ol class="tcal">${'一二三四五六日'.split('').map((d) => `<li class="tcal__wd" aria-hidden="true">${d}</li>`).join('')}${'<li aria-hidden="true"></li>'.repeat((first.getDay() + 6) % 7)}${cells.join('')}</ol>${trKey([['k-bar k-round', '有記'], ['k-off k-round', '沒記，點了可以補記']])}</section>
-      <h2 class="list-head">${tr.off.habit ? `${m + 1} 月` : '這個月'}</h2><ul class="tweeks tweeks--2">${Object.entries(TR_KINDS).map(([id, [t]]) => { const c = count(days[id], m, upto), p = count(days[id], m - 1, same ? Math.min(upto, prevSize) : prevSize), d = c - p; return `<li><span>${t}<small>${!p ? `${prevName}${same}沒有記` : d ? `比 ${prevName}${same}${d > 0 ? '多' : '少'} ${Math.abs(d)} 天` : `和 ${prevName}${same}一樣`}</small></span><b>${c} 天</b></li>`; }).join('')}</ul>
+      <h2 class="list-head">${name}</h2><ul class="tweeks tweeks--2">${Object.entries(TR_KINDS).map(([id, [t]]) => { const c = count(days[id], past), p = count(days[id], before), d = c - p; return `<li><span>${t}<small>${!p ? `${prevName}${same}沒有記` : d ? `比${month ? ' ' : ''}${prevName}${same}${d > 0 ? '多' : '少'} ${Math.abs(d)} 天` : `和${month ? ' ' : ''}${prevName}${same}一樣`}</small></span><b>${c} 天</b></li>`; }).join('')}</ul>
       <p class="list-note tnote">運動包含練完的課表和自己記的運動。</p>`;
   };
   const trendsClick = (d) => {
     const again = (sel) => { render(); ($(`${sel}:not(:disabled)`) || $('[name="trtab"]:checked'))?.focus({ preventScroll: true }); };
     const diary = (date) => { ui.diaryDate = date; ui.calMonth = date.slice(0, 7); location.hash = '#diary'; };
     if (d.trOff) { tr.off[trTab()] = Math.max(0, tr.off[trTab()] + Number(d.trOff)); tr.pick = tr.cat = null; again(`[data-tr-off="${d.trOff}"]`); }
-    if (d.trSet) { const [key, v] = d.trSet.split('|'); tr[key] = key === 'kind' ? v : Number(v); if (key === 'food' || key === 'kg') tr.off[trTab()] = 0; again(`[data-tr-set="${d.trSet}"]`); }
+    if (d.trSet) { const [key, v] = d.trSet.split('|'); tr[key] = key === 'kind' ? v : Number(v); if (key === 'food' || key === 'kg' || key === 'hab') tr.off[trTab()] = 0; again(`[data-tr-set="${d.trSet}"]`); }
     if (d.trPick) { tr.pick = d.trPick; again(`[data-tr-pick="${d.trPick}"]`); }
     if (d.trWeek) { tr.off.food = tr.off.food * 4 + 3 - Number(d.trWeek); tr.food = 7; tr.pick = null; again('[data-tr-set="food|7"]'); }
     if (d.trCat) { const open = $(`[data-tr-cat="${d.trCat}"]`)?.getAttribute('aria-expanded') === 'true'; tr.cat = open ? '' : d.trCat; again(`[data-tr-cat="${d.trCat}"]`); }
+    if (d.trOk) { const ok = !state.okDays[d.trOk]; if (ok) state.okDays[d.trOk] = true; else delete state.okDays[d.trOk]; save(); tr.pick = d.trOk; again(`[data-tr-ok="${d.trOk}"]`); snack(`${mdOf(d.trOk)} ${ok ? '會算進平均' : '不算進平均'}`, false); }
     if (d.trDay) diary(d.trDay);
     if (d.trOpen) { if (tr.kind === 'eat') diary(d.trOpen); else if (tr.kind === 'kg') weightSheet(d.trOpen); else workoutSheet(d.trOpen); }
   };
@@ -2634,12 +2663,25 @@
     <h1>FitPlanner</h1>
     <a class="icon-btn" href="#profile" aria-label="設定">${icon('settings')}</a>`);
 
+  // 本週（星期一開始）：飲食、訓練、體重各一句，點了看趨勢。全部都還沒記過就不顯示
+  const weekCard = () => {
+    if (!state.logs.length && !state.sessions.length && !state.weights.length) return '';
+    const T = today(), mon = (parse(T).getDay() + 6) % 7, from = agoIso(mon), days = Array.from({ length: mon }, (_, i) => agoIso(i + 1)), logged = new Set(state.logs.map((l) => l.date));
+    const miss = days.filter(missDay).length, full = days.filter((d) => logged.has(d) && !missDay(d)), any = miss || full.length || logged.has(T);
+    const low = CATS.map((c) => { const e = full.reduce((a, d) => a + eaten(d)[c.id], 0), g = full.reduce((a, d) => a + (dayTargets(d)[c.id] || 0), 0); return { n: c.short.slice(0, 2), g, p: g ? e / g : 1 }; }).sort((a, b) => a.p - b.p);
+    const eat = !any ? ['還沒記', '點這裡記'] : !full.length ? (miss ? ['記滿 0 天', `${miss} 天沒記完`] : ['今天有記', '過完才會算']) : [`記滿 ${full.length} 天`, !low.some((c) => c.g) ? '沒有目標' : low[0].p < 0.995 ? `${low[0].n}最不夠` : '都吃到目標'];
+    const inWeek = (a, b) => state.sessions.filter((x) => daysAgo(x.date) >= a && daysAgo(x.date) <= b), now = inWeek(0, mon), prev = inWeek(mon + 1, mon + 7).length;
+    const train = now.length ? [`練了 ${now.length} 次`, `共 ${now.reduce((a, x) => a + sessionSets(x), 0)} 組`] : ['還沒練', prev ? `上週 ${prev} 次` : '上週沒練'];
+    const [w, p] = weekKgs(2), last = latestWeight(), kg = w == null ? ['還沒量', last ? `上次 ${mdOf(last.date)}` : '點這裡記'] : [p == null ? `${r1(w)} kg` : than(w, p, 'kg'), p == null ? '7 天平均' : `平均 ${r1(w)}`];
+    const cell = (ic, name, [big, small], to, say = '') => `<li><${to[0] === '#' ? `a href="${to}"` : `button type="button" ${to}`}><span class="wkc__k">${icon(ic, 18)}${name}</span><b>${big}</b><small>${say ? `<span class="visually-hidden">${say}</span>` : ''}${small}</small></${to[0] === '#' ? 'a' : 'button'}></li>`;
+    return `<section class="wkc" aria-labelledby="wkc-h"><p class="wkc__h"><b id="wkc-h">本週</b><span>${mon ? `${mdOf(from)}～今天` : '今天開始'}</span></p><ul>${cell('diary', '飲食', eat, any ? '#trends/food' : `#add/${defaultMeal(T)}/${T}`)}${cell('workout', '訓練', train, '#trends/train')}${cell('scale', '體重', kg, last ? '#trends/weight' : 'data-weight-open', w != null && p != null ? '和前 7 天比，最近 7 天' : '')}</ul></section>`;
+  };
   const pageHome = () => {
     brandBar();
     document.title = 'FitPlanner 首頁';
     const T = today(), any = state.logs.some((l) => l.date === T);
     // 訓練卡放圓環下面，不用捲到底才能開始；動作清單和「換一張」在「＋」裡
-    return dashboard(T) + `<div class="quick">${trainCard()}</div>` + mealRows(T)
+    return dashboard(T) + `<div class="quick">${trainCard()}</div>` + weekCard() + mealRows(T)
       + (any ? '<p class="hint">點卡片可修改份數，長按可拖到別的餐次</p>' : '') + quickCards(T);
   };
 
@@ -2647,12 +2689,12 @@
   const calDay = () => (ui.calDay && ui.calFor === ui.diaryDate ? ui.calDay : ui.diaryDate);
   const weekOf = (date) => { const a = parse(date); a.setDate(a.getDate() - (a.getDay() + 6) % 7); return Array.from({ length: 7 }, (_, i) => { const d = new Date(a); d.setDate(a.getDate() + i); return d; }); };
   const setCalDay = (date) => { ui.calDay = date > today() ? today() : date; ui.calFor = ui.diaryDate; };
-  // 日記的一天總覽：一條一類，比首頁的圓環省一半高度
+  // 日記的一天總覽：沒有圓環，比首頁矮
   const daySum = (date) => {
-    const tg = dayTargets(date), t = eaten(date), had = sum(t), goal = dailyTotal(date), left = goal - had;
+    const had = sum(eaten(date)), goal = dailyTotal(date), left = goal - had;
     return `<section class="dsum" ${left < 0 ? 'data-over' : ''} aria-label="${date === today() ? '今日' : longDate(date)}份數總覽">
       <p class="dsum__top"><b>${fmt(had)}</b><span>/ ${fmt(goal)} 份</span><em>${left < 0 ? `超過 ${fmt(-left)} 份` : left ? `還可吃 ${fmt(left)} 份` : '剛好吃完'}</em></p>
-      <ul class="six" aria-label="六大類，已吃和目標">${CATS.map((c) => { const e = t[c.id], g = tg[c.id] || 0; return `<li data-cat="${c.id}" ${e > g ? 'data-over' : ''}><i aria-hidden="true"><i style="--p: ${g ? Math.min(1, e / g) : e ? 1 : 0}"></i></i><span>${c.short.slice(0, 2)}</span><b>${fmt(e)}/${fmt(g)}</b></li>`; }).join('')}</ul>
+      ${sixBars(date)}
       ${state.showKcal ? `<p class="dash__kcal"><span>估算熱量</span><b>約 ${Math.round(dayKcal(date)).toLocaleString('zh-TW')}<small> / ${Math.round(planKcal(planFor(date))).toLocaleString('zh-TW')} kcal</small></b></p>` : ''}
     </section>`;
   };
