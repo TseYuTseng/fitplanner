@@ -211,6 +211,8 @@
     const plates = Array.isArray(s.gym?.plates) ? PLATES.filter((v) => s.gym.plates.includes(v)) : PLATES;
     s.gym = { plates: plates.length ? plates : [...PLATES] }; // 健身房有哪幾種槓片
     s.askRir = s.askRir === true;
+    s.gskip = (Array.isArray(s.gskip) ? s.gskip : []).filter((x) => /^\d{1,20}$/.test(x)).map(String); // 刪掉過的 Garmin 活動
+    s.workouts.forEach((w) => { if ('g' in w && !/^\d{1,20}$/.test(w.g)) delete w.g; });
     const u = s.tune; // 份數建議：at 哪天改的、改了哪幾個日程；skip 哪天說先不改
     s.tune = u && typeof u === 'object' && okDate(u.skip) ? { skip: u.skip } : u && okDate(u.at) && [1, -1].includes(u.dir) && ['grain', 'fat'].includes(u.cat) ? { at: u.at, dir: u.dir, cat: u.cat, set: list(u.set).filter((x) => typeof x.p === 'string' && typeof x.m === 'string').map((x) => ({ p: x.p, m: x.m })) } : null;
     s.nextRid = s.routines.some((x) => x.id === s.nextRid) ? s.nextRid : null;
@@ -235,7 +237,7 @@
     s.weights ||= []; // [{ date, kg, fat? }]，一天一筆；fat 是體脂率 %
     s.weights.forEach((w) => { if ('fat' in w && !okFat(w.fat)) delete w.fat; });
     s.metrics ||= SEED_METRICS.map((m) => ({ ...m })); // 每日指標的定義
-    s.metricVals ||= {}; // "date|metricId" → { v, q?, s? }；時間類存分鐘，s 是手錶的睡眠分數 0–100
+    s.metricVals ||= {}; // "date|metricId" → { v, q?, s?, g? }；時間類存分鐘，s 是手錶的睡眠分數 0–100，g 是從 Garmin 匯入
     // 之後新增的內建指標補進舊資料，放在它在內建清單裡的前一項後面
     SEED_METRICS.forEach((seed, i) => {
       if (s.metrics.some((m) => m.id === seed.id)) return;
@@ -646,12 +648,12 @@
   /* ---------- snackbar with undo ---------- */
   let snackTimer;
   const snack = (text, undoable = true) => {
-    ui.undoWeights = null; // 只有匯入體重那一則可以復原體重
+    ui.undoWeights = null; ui.undoGarmin = null; // 只有匯入那一則可以復原匯入
     $('#snackbar-text').textContent = text;
     $('[data-undo]').hidden = !undoable;
     $('#snackbar').hidden = false;
     clearTimeout(snackTimer);
-    snackTimer = setTimeout(() => { $('#snackbar').hidden = true; ui.undo = null; ui.undoWeights = null; }, 5000);
+    snackTimer = setTimeout(() => { $('#snackbar').hidden = true; ui.undo = null; ui.undoWeights = null; ui.undoGarmin = null; }, 5000);
   };
   const checkpoint = () => { ui.undo = JSON.stringify(state.logs); ui.undoWater = null; };
 
@@ -1015,6 +1017,7 @@
         <button class="icon-btn" type="button" data-metric-edit="${m.id}" aria-label="編輯${esc(m.name)}">${icon('edit', 20)}</button>
       </li>`).join('')}</ul>
       <button class="btn btn--tonal btn--wide" type="button" data-metric-edit="">${icon('add')}新增自訂指標</button>
+      <button class="btn btn--text btn--wide" type="button" data-garmin>${icon('upload', 20)}匯入 Garmin 資料</button>
     </form>`);
   };
   const metricEditor = (id) => {
@@ -1185,6 +1188,165 @@
     const form = sheet.querySelector('form[data-weight-import]'), b = form.querySelector('[data-wimp-go]');
     const n = ui.wimp.add.length + ui.wimp.fill.length + (form.keep?.value === 'file' ? ui.wimp.diff.length : 0);
     b.textContent = n ? `匯入 ${n} 天` : '沒有要匯入的'; b.disabled = !n;
+  };
+  /* 匯入 Garmin 整包匯出（zip）：只讀步數、睡眠、運動三種檔，其他的連解壓縮都不做；檔案只在這支手機裡讀，不會上傳。
+     g 是「從 Garmin 匯入」的記號：下次匯入只會更新有記號的，自己填的不會被蓋掉；改過一次的那天就算自己填的。
+     一天的指標 g: 1，運動 g: 活動編號（同一次不會加兩遍）。state.gskip 是刪掉過的活動編號。 */
+  const G_FILES = [['day', /(^|\/)UDSFile_[^/]*\.json$/i], ['sleep', /(^|\/)[^/]*sleepData\.json$/i], ['act', /(^|\/)[^/]*summarizedActivities\.json$/i]];
+  const G_MAX = 80e6; // 單一檔解開後的上限
+  const gKind = (name) => G_FILES.find(([, re]) => re.test(name))?.[0];
+  const unzipGarmin = async (file) => {
+    const view = async (a, b) => new DataView(await file.slice(a, b).arrayBuffer());
+    const from = Math.max(0, file.size - 65557), tail = await view(from, file.size);
+    let e = tail.byteLength - 22;
+    while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('zip');
+    const count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true);
+    const dir = await view(at, at + size), out = [];
+    for (let p = 0, i = 0; i < count && p + 46 <= dir.byteLength && dir.getUint32(p, true) === 0x02014b50; i++) {
+      const len = dir.getUint16(p + 28, true), name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, len)), kind = gKind(name);
+      const how = dir.getUint16(p + 10, true), packed = dir.getUint32(p + 20, true), full = dir.getUint32(p + 24, true), start = dir.getUint32(p + 42, true);
+      p += 46 + len + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
+      if (!kind || full > G_MAX || ![0, 8].includes(how)) continue;
+      const h = await view(start, start + 30), a = start + 30 + h.getUint16(26, true) + h.getUint16(28, true), raw = file.slice(a, a + packed);
+      out.push([kind, await new Response(how ? raw.stream().pipeThrough(new DecompressionStream('deflate-raw')) : raw).json()]);
+    }
+    return out;
+  };
+  const G_TYPES = [[/strength/, 'lift'], [/hiit|cardio|elliptical|stair|aerobic|rowing|jump/, 'hiit'], [/running|treadmill/, 'run'], [/walking|hiking/, 'walk'], [/cycling|biking|ride/, 'bike'], [/swim/, 'swim'], [/yoga|pilates|stretch|breath/, 'yoga'], [/ball|tennis|badminton|soccer|pickle|racquet|squash/, 'ball']];
+  const gDate = (v) => (/^\d{4}-\d{2}-\d{2}/.test(v || '') ? v.slice(0, 10) : null);
+  const gMs = (v) => Date.parse(`${String(v).slice(0, 19)}Z`); // Garmin 的時間字串沒寫時區
+  const readGarmin = (parts) => {
+    const rows = (k) => parts.filter((p) => p[0] === k).flatMap((p) => [p[1]].flat()).filter((x) => x && typeof x === 'object');
+    const steps = new Map(), sleep = new Map(), shift = new Map(), acts = new Map(), open = new Set(), ok = (d) => d && d <= today();
+    let tiny = 0;
+    rows('day').forEach((x) => {
+      const d = gDate(x.calendarDate), v = Math.round(x.totalSteps), z = gMs(x.wellnessStartTimeLocal) - gMs(x.wellnessStartTimeGmt);
+      if (!ok(d)) return;
+      if (Number.isFinite(z)) shift.set(d, z); // 那天手錶的時區，出國也不會算錯
+      if (!(v > 0 && v < 2e5)) return;
+      steps.set(d, { v, g: 1 });
+      if (gMs(x.wellnessEndTimeLocal) - gMs(x.wellnessStartTimeLocal) < 23 * 3600e3) open.add(d); else open.delete(d);
+    });
+    const clock = (v, d) => { // 手錶上看到的時:分
+      const ms = gMs(v);
+      if (!Number.isFinite(ms)) return null;
+      return new Date(ms + (shift.get(d) ?? -new Date(ms).getTimezoneOffset() * 60e3)).toISOString().slice(11, 16);
+    };
+    rows('sleep').forEach((x) => {
+      const d = gDate(x.calendarDate), v = Math.round(((x.deepSleepSeconds || 0) + (x.lightSleepSeconds || 0) + (x.remSleepSeconds || 0)) / 60);
+      if (!ok(d) || !(v > 0 && v <= 1440)) return;
+      const bed = clock(x.sleepStartTimestampGMT, d), wake = clock(x.sleepEndTimestampGMT, d), s = Math.round(x.sleepScores?.overallScore);
+      sleep.set(d, { v, ...(bed && wake ? { bed, wake } : {}), ...(s >= 0 && s <= 100 ? { s } : {}), g: 1 });
+    });
+    rows('act').flatMap((x) => x.summarizedActivitiesExport || [x]).forEach((x) => {
+      const id = String(x.activityId ?? ''), min = x.duration / 60e3;
+      if (!/^\d{1,20}$/.test(id) || !Number.isFinite(x.startTimeLocal) || !(min > 0)) return;
+      const d = new Date(x.startTimeLocal - (state.dayStart || 0) * 3600e3).toISOString().slice(0, 10);
+      if (!ok(d)) return;
+      if (min < 2) { tiny++; return; } // 多半是按錯
+      // 匯出檔的運動熱量是千焦（手錶寫 133 kcal，檔案裡是 557）。從基礎代謝看得出單位：人一分鐘約 1 到 2 kcal，不會超過 2.5
+      const all = x.calories, base = x.bmrCalories || 0, unit = base / min > 2.5 ? 4.19 : 1, kcal = Math.round((all - base) / unit);
+      const t = String(x.activityType || '').toLowerCase();
+      acts.set(id, { date: d, type: G_TYPES.find(([re]) => re.test(t))?.[1] || 'other', min: Math.min(600, Math.round(min)), ...(base > 0 && kcal >= 0 && kcal <= 5000 ? { kcal, src: 'watch' } : { kcal: null, src: 'none' }), g: id });
+    });
+    return { steps, sleep, acts: [...acts.values()].sort((a, b) => a.date.localeCompare(b.date)), open: [...open].sort(), tiny };
+  };
+  const garminSheet = () => openSheet(`<div>
+      <h2 id="sheet-title">匯入 Garmin 資料</h2>
+      <p class="sheet__sub">一次補齊手錶的步數、睡眠和運動。</p>
+      <ol class="gsteps"><li>用電腦或手機登入 Garmin 帳號，在「資料管理」申請匯出資料。</li><li>等 Garmin 寄信給你，從信裡下載壓縮檔，檔名最後是 .zip。</li><li>不用解壓縮，在下面直接選那個檔。</li></ol>
+      <label class="btn btn--wide gpick">${icon('upload', 20)}選壓縮檔<input class="visually-hidden" type="file" multiple accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" data-import-garmin></label>
+      <p class="list-note list-note--flush">檔案只在這個裝置裡讀，不會上傳。匯入前會先讓你看有哪些。你自己填過的數字不會被改掉。</p>
+      <p class="form-help" aria-live="polite" data-help></p>
+      ${garminCount() ? `<div class="sheet__actions"><button class="btn btn--text" type="button" data-garmin-clear>移除之前匯入的</button></div>` : ''}
+    </div>`, true);
+  const garminCount = () => Object.values(state.metricVals).filter((o) => o.g).length + state.workouts.filter((w) => w.g).length;
+  const importGarmin = async (files) => {
+    const help = sheet.querySelector('[data-help]'), say = (t) => { if (help?.isConnected) help.textContent = t; else snack(t, false); };
+    if (files.every((f) => /\.fit$/i.test(f.name))) return say('這是單獨一個 .fit 檔，裡面只有一小段資料。請選 Garmin 寄給你的整包 .zip。');
+    if (!('DecompressionStream' in window)) return say('這個瀏覽器太舊，打不開壓縮檔。iPhone 要更新到 iOS 16.4 以上。');
+    say('讀取中…');
+    const parts = [];
+    try {
+      for (const f of files) {
+        if (/\.json$/i.test(f.name)) { if (gKind(f.name)) parts.push([gKind(f.name), JSON.parse(await f.text())]); } else parts.push(...await unzipGarmin(f));
+      }
+    } catch { return say('這個檔案打不開，可能沒有下載完整，或不是 .zip。沒有匯入任何東西。'); }
+    const got = readGarmin(parts);
+    if (!got.steps.size && !got.sleep.size && !got.acts.length) return say('這個檔案裡找不到 Garmin 的步數、睡眠或運動。請選 Garmin 寄給你的整包 .zip。');
+    const plan = { put: {}, acts: [], maybe: [] }, sum = {};
+    [['steps', got.steps], ['sleep', got.sleep]].forEach(([id, m]) => {
+      const c = sum[id] = { add: 0, upd: 0, mine: 0, all: m.size };
+      m.forEach((o, d) => {
+        const old = metricOn(d, id);
+        if (old && !old.g) c.mine++;
+        else if (!old) { c.add++; plan.put[`${d}|${id}`] = o; }
+        else if (['v', 'bed', 'wake', 's'].some((k) => old[k] !== o[k])) { c.upd++; plan.put[`${d}|${id}`] = { ...o, ...(old.q != null ? { q: old.q } : {}) }; }
+      });
+    });
+    const have = new Set(state.workouts.map((w) => w.g).filter(Boolean)), gone = new Set(state.gskip);
+    got.acts.forEach((a) => {
+      if (have.has(a.g)) return;
+      const mine = workoutsOn(a.date).filter((w) => !w.g);
+      if (gone.has(a.g)) plan.maybe.push({ ...a, why: '之前刪掉過' });
+      else if (mine.length) plan.maybe.push({ ...a, why: `App 裡有：${mine.map(workoutText).join('、')}` });
+      else plan.acts.push(a);
+    });
+    ui.gimp = plan;
+    const day = (d) => (d.slice(0, 4) === today().slice(0, 4) ? '' : `${Number(d.slice(0, 4))} 年 `) + longDate(d).split('，')[0];
+    const dates = [...got.steps.keys(), ...got.sleep.keys(), ...got.acts.map((a) => a.date)].sort();
+    const line = (name, c) => (c.all ? `<p><span>${name}</span><strong>${[c.add ? `新增 ${c.add} 天` : '', c.upd ? `更新 ${c.upd} 天` : ''].filter(Boolean).join('，') || '沒有新的'}</strong></p>` : '');
+    const mine = sum.steps.mine + sum.sleep.mine, openDay = got.open.filter((d) => plan.put[`${d}|steps`]);
+    const notes = [
+      mine ? `你自己填過的會保留：${[sum.steps.mine ? `步數 ${sum.steps.mine} 天` : '', sum.sleep.mine ? `睡眠 ${sum.sleep.mine} 天` : ''].filter(Boolean).join('、')}。` : '',
+      openDay.length ? `${openDay.slice(0, 3).map(day).join('、')}${openDay.length > 3 ? `等 ${openDay.length} 天` : ''}的步數還不到一整天，下次匯入會更新。` : '',
+      got.tiny ? `有 ${got.tiny} 次運動不到 2 分鐘，可能是按錯，沒有列入。` : '',
+      plan.acts.length || plan.maybe.length ? '運動熱量只算活動消耗，不含基礎代謝。' : '',
+    ].filter(Boolean);
+    const act = (a) => `${workoutType(a.type).name} ${a.min} 分`, burn = (a) => (a.kcal == null ? '－' : `${a.kcal} kcal`);
+    const recent = [...plan.acts].reverse();
+    openSheet(`<form data-garmin-import>
+      <h2 id="sheet-title">匯入 Garmin 資料</h2><p class="sheet__sub">${day(dates[0])} 到 ${day(dates.at(-1))}</p>
+      <div class="calc">${line('步數', sum.steps)}${line('睡眠', sum.sleep)}${got.acts.length ? `<p><span>運動</span><strong>${plan.acts.length ? `新增 ${plan.acts.length} 次` : '沒有新的'}</strong></p>` : ''}</div>
+      ${notes.map((t) => `<p class="list-note list-note--flush">${t}</p>`).join('')}
+      ${plan.maybe.length ? `<h3 class="sheet__h3">要不要加這 ${plan.maybe.length} 次運動</h3><p class="list-note list-note--flush">可能和 App 裡的是同一次，所以先不加。要加的再勾。</p>
+      <div class="gmaybe">${plan.maybe.map((a, i) => `<label class="tcheck"><input type="checkbox" name="act" value="${i}"><span>${day(a.date)}，${act(a)}，${burn(a)}<small>${a.why}</small></span></label>`).join('')}</div>` : ''}
+      ${recent.length ? `<h3 class="sheet__h3">新增的運動</h3><ul class="wlist wlist--fat">${recent.slice(0, 5).map((a) => `<li><span>${day(a.date)}<small>${act(a)}</small></span><b>${burn(a)}</b></li>`).join('')}${recent.length > 5 ? `<li><span>還有 ${recent.length - 5} 次</span></li>` : ''}</ul>` : ''}
+      <div class="sheet__actions"><button class="btn btn--text" type="button" data-sheet-close>取消</button><button class="btn" type="submit" data-gimp-go></button></div>
+    </form>`, true);
+    syncGarmin();
+  };
+  const syncGarmin = () => {
+    const form = sheet.querySelector('form[data-garmin-import]'), b = form.querySelector('[data-gimp-go]');
+    const n = Object.keys(ui.gimp.put).length + ui.gimp.acts.length + form.querySelectorAll('[name="act"]:checked').length;
+    b.textContent = n ? '匯入' : '沒有要匯入的'; b.disabled = !n;
+  };
+  const garminKeep = () => JSON.stringify({ metricVals: state.metricVals, workouts: state.workouts, metrics: state.metrics, gskip: state.gskip });
+  const applyGarmin = (form) => {
+    const before = garminKeep(), { put, acts, maybe } = ui.gimp, picked = [...form.querySelectorAll('[name="act"]:checked')].map((e) => maybe[e.value]).map(({ why: _, ...a }) => a);
+    const add = [...acts, ...picked], n = Object.keys(put).length;
+    if (!n && !add.length) return;
+    Object.assign(state.metricVals, put);
+    state.workouts = [...add.map((a) => ({ id: 'w-' + uid(), ...a })), ...state.workouts]; // 放前面：「上次記的運動」仍是自己記的那筆
+    state.gskip = state.gskip.filter((id) => !picked.some((a) => a.g === id));
+    ['steps', 'sleep'].forEach((id) => { // 沒打開的指標看不到，匯入就順便打開
+      const m = metricDef(id);
+      if (!m || m.on || !Object.keys(put).some((k) => k.endsWith(`|${id}`))) return;
+      m.on = true;
+      if (m.home && activeMetrics().filter((x) => x.home).length > MAX_HOME_METRICS) m.home = false;
+    });
+    if (!save()) { Object.assign(state, JSON.parse(before)); return snack('瀏覽器空間不夠，沒有匯入', false); }
+    ui.gimp = null; closeSheet(); render();
+    snack(`已匯入 ${[n ? `${n} 筆步數和睡眠` : '', add.length ? `${add.length} 次運動` : ''].filter(Boolean).join('、')}`); ui.undoGarmin = before;
+  };
+  const clearGarmin = async () => {
+    const n = garminCount();
+    if (!await ask('移除之前匯入的 Garmin 資料', `會刪掉 ${n} 筆從 Garmin 匯入的步數、睡眠和運動。你自己填的會留著。`, '移除')) return;
+    const before = garminKeep();
+    Object.keys(state.metricVals).forEach((k) => { if (state.metricVals[k].g) delete state.metricVals[k]; });
+    state.workouts = state.workouts.filter((w) => !w.g); state.gskip = [];
+    save(); closeSheet(); render(); snack(`已移除 ${n} 筆 Garmin 資料`); ui.undoGarmin = before;
   };
   const updateBmi = () => {
     const form = sheet.querySelector('form[data-weight]');
@@ -2984,6 +3146,7 @@
       <ul class="list">
         ${setTile('download', '匯出備份', '全部資料存成一個 JSON 檔，含照片', '', 'data-export-json')}
         ${setTile('table', '匯出紀錄表', '每一筆紀錄存成 CSV，可以用 Excel 開，給營養師看', '', 'data-export-csv')}
+        ${setTile('watch', '匯入 Garmin 資料', '手錶的步數、睡眠和運動，一次補齊', '', 'data-garmin')}
         <li><label class="tile"><span class="tile__lead">${icon('scale', 22)}</span><span class="tile__txt"><span class="tile__title">匯入體重 CSV</span><span class="tile__sub">體重計 App 匯出的檔案，體脂率也會一起讀</span></span><span></span>
           <input class="visually-hidden" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel" data-import-weights></label></li>
         <li><label class="tile"><span class="tile__lead">${icon('upload', 22)}</span><span class="tile__txt"><span class="tile__title">從備份還原</span><span class="tile__sub">選之前匯出的 JSON 檔，會取代目前的資料</span></span><span></span>
@@ -3877,6 +4040,7 @@
       if (ml) state.water[form.dataset.water] = ml; else delete state.water[form.dataset.water];
       save(); closeSheet(); render(); snack(`喝水 ${ml} ml`, false);
     }
+    if (form.dataset.garminImport !== undefined) return applyGarmin(form);
     if (form.dataset.weightImport !== undefined) {
       const put = [...ui.wimp.add, ...ui.wimp.fill, ...(form.keep?.value === 'file' ? ui.wimp.diff : [])], days = new Set(put.map((x) => x.date)), before = state.weights;
       if (!put.length) return;
@@ -4069,6 +4233,13 @@
       return;
     }
     if (e.target.closest('form[data-weight-import]')) return syncWeightImport();
+    if (e.target.matches('[data-import-garmin]')) {
+      const fs = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (fs.length) await importGarmin(fs);
+      return;
+    }
+    if (e.target.closest('form[data-garmin-import]')) return syncGarmin();
     if (e.target.matches('[data-import-json]')) {
       const f = e.target.files?.[0];
       e.target.value = '';
@@ -4178,7 +4349,9 @@
       state.logs = state.logs.filter((l) => l.id !== d.delete);
       save(); closeSheet(); render(); snack('已刪除一筆');
     }
-    if (d.undo !== undefined && ui.undoWeights) {
+    if (d.undo !== undefined && ui.undoGarmin) {
+      Object.assign(state, JSON.parse(ui.undoGarmin)); ui.undoGarmin = null; save(); $('#snackbar').hidden = true; render();
+    } else if (d.undo !== undefined && ui.undoWeights) {
       state.weights = ui.undoWeights; ui.undoWeights = null; save(); $('#snackbar').hidden = true; render();
     } else if (d.undo !== undefined && ui.undoWater) {
       const { date, ml } = ui.undoWater;
@@ -4236,6 +4409,8 @@
     if (d.weightOpen !== undefined) weightSheet(d.weightOpen || today());
     if (d.metricOpen) { const [date, id] = d.metricOpen.split('|'); metricSheet(date, id); }
     if (d.metricsManage !== undefined) metricsManageSheet();
+    if (d.garmin !== undefined) garminSheet();
+    if (d.garminClear !== undefined) await clearGarmin();
     if (d.mealView !== undefined) {
       state.mealView = state.mealView === 'list' ? 'cards' : 'list';
       save(); render();
@@ -4267,6 +4442,7 @@
     if (d.workoutDel) {
       const w = state.workouts.find((x) => x.id === d.workoutDel);
       state.workouts = state.workouts.filter((x) => x !== w);
+      if (w.g) state.gskip.push(w.g); // 下次匯入先問，不會自己又跑回來
       save(); render(); workoutSheet(w.date);
       snack(`已刪除${workoutType(w.type).name} ${w.min} 分`, false);
     }

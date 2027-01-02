@@ -1027,6 +1027,14 @@ p.calc { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .wimp { margin-top: var(--space-md); cursor: pointer; }
 .wimp:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .wdiff { display: grid; text-align: right; }
+
+/* 匯入 Garmin 資料 */
+.gpick { margin-top: var(--space-md); cursor: pointer; }
+.gpick:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.gsteps { display: grid; gap: var(--space-sm); margin: var(--space-md) 0 0; padding-left: 1.4em; }
+.gmaybe { display: grid; gap: var(--space-2xs); }
+.gmaybe small { display: block; font-size: var(--text-xs); color: var(--color-ink-2); }
+
 .wlist--fat { margin-top: var(--space-sm); }
 .wlist--fat li { align-items: center; }
 .wlist--fat small { font-size: var(--text-xs); color: var(--color-ink-2); }
