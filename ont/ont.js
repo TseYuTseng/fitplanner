@@ -179,6 +179,11 @@
   const okPart = (v) => v === 'no' || Object.hasOwn(PARTS, v) || Object.values(PARTS).some((l) => l.includes(v));
   // 訓練資料只留格式正確的欄位（備份檔也會經過這裡）
   const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+  /* 從 Garmin 匯入、自己不會填的細項。state.watch[日期]：st 深睡、REM、淺睡、醒著（分鐘）；nap 白天小睡（分鐘）；im 中等、激烈運動（分鐘）；hv 平常的 HRV 範圍。
+     運動的 hr：k 是 HIIT、有氧或重訓；avg、max 平均和最高心率；z 在五段心率各待幾分鐘 */
+  const okNums = (a, n, lo, hi) => Array.isArray(a) && a.length === n && a.every((v) => typeof v === 'number' && v >= lo && v <= hi);
+  const cleanWatch = (o) => ({ ...(okNums(o?.st, 4, 0, 1440) ? { st: [...o.st] } : {}), ...(okNums([o?.nap], 1, 1, 1440) ? { nap: o.nap } : {}), ...(okNums(o?.im, 2, 0, 1440) ? { im: [...o.im] } : {}), ...(okNums(o?.hv, 2, 1, 400) && o.hv[0] < o.hv[1] ? { hv: [...o.hv] } : {}) });
+  const cleanHr = (h) => (h && ['hiit', 'cardio', 'lift'].includes(h.k) && okNums([h.avg], 1, 30, 230) && okNums(h.z, 5, 0, 1440) ? { k: h.k, avg: h.avg, ...(okNums([h.max], 1, 30, 210) ? { max: h.max } : {}), z: [...h.z] } : null); // 手錶偶爾會誤判，超過 210 的不收
   const cleanTraining = (s) => {
     const okId = (v) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
     const okDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -212,7 +217,9 @@
     s.gym = { plates: plates.length ? plates : [...PLATES] }; // 健身房有哪幾種槓片
     s.askRir = s.askRir === true;
     s.gskip = (Array.isArray(s.gskip) ? s.gskip : []).filter((x) => /^\d{1,20}$/.test(x)).map(String); // 刪掉過的 Garmin 活動
-    s.workouts.forEach((w) => { if ('g' in w && !/^\d{1,20}$/.test(w.g)) delete w.g; });
+    s.workouts.forEach((w) => { if ('g' in w && !/^\d{1,20}$/.test(w.g)) delete w.g; if ('hr' in w) { const h = cleanHr(w.hr); if (h) w.hr = h; else delete w.hr; } });
+    s.watch = Object.fromEntries(Object.entries(s.watch && typeof s.watch === 'object' ? s.watch : {}).filter(([d]) => okDate(d)).map(([d, o]) => [d, cleanWatch(o)]).filter(([, o]) => Object.keys(o).length)); // 手錶才有的每日細項
+    s.hrz = okNums(s.hrz, 5, 30, 240) && s.hrz.every((v, i) => !i || v > s.hrz[i - 1]) ? [...s.hrz] : null; // 手錶設定的五段心率，各段從幾下開始
     const u = s.tune; // 份數建議：at 哪天改的、改了哪幾個日程；skip 哪天說先不改
     s.tune = u && typeof u === 'object' && okDate(u.skip) ? { skip: u.skip } : u && okDate(u.at) && [1, -1].includes(u.dir) && ['grain', 'fat'].includes(u.cat) ? { at: u.at, dir: u.dir, cat: u.cat, set: list(u.set).filter((x) => typeof x.p === 'string' && typeof x.m === 'string').map((x) => ({ p: x.p, m: x.m })) } : null;
     s.nextRid = s.routines.some((x) => x.id === s.nextRid) ? s.nextRid : null;
@@ -1189,10 +1196,11 @@
     const n = ui.wimp.add.length + ui.wimp.fill.length + (form.keep?.value === 'file' ? ui.wimp.diff.length : 0);
     b.textContent = n ? `匯入 ${n} 天` : '沒有要匯入的'; b.disabled = !n;
   };
-  /* 匯入 Garmin 整包匯出（zip）：只讀步數、睡眠、運動三種檔，其他的連解壓縮都不做；檔案只在這支手機裡讀，不會上傳。
+  /* 匯入 Garmin 整包匯出（zip）：只讀每日統計（步數、動態消耗、靜止心率、運動強度）、睡眠、HRV、運動、心率區間這五種檔，其他的連解壓縮都不做；檔案只在這支手機裡讀，不會上傳。
      g 是「從 Garmin 匯入」的記號：下次匯入只會更新有記號的，自己填的不會被蓋掉；改過一次的那天就算自己填的。
      一天的指標 g: 1，運動 g: 活動編號（同一次不會加兩遍）。state.gskip 是刪掉過的活動編號。 */
-  const G_FILES = [['day', /(^|\/)UDSFile_[^/]*\.json$/i], ['sleep', /(^|\/)[^/]*sleepData\.json$/i], ['act', /(^|\/)[^/]*summarizedActivities\.json$/i]];
+  const G_FILES = [['day', /(^|\/)UDSFile_[^/]*\.json$/i], ['sleep', /(^|\/)[^/]*sleepData\.json$/i], ['act', /(^|\/)[^/]*summarizedActivities\.json$/i],
+    ['health', /(^|\/)[^/]*healthStatusData\.json$/i], ['zone', /(^|\/)[^/]*heartRateZones\.json$/i]];
   const G_MAX = 80e6; // 單一檔解開後的上限
   const gKind = (name) => G_FILES.find(([, re]) => re.test(name))?.[0];
   const unzipGarmin = async (file) => {
@@ -1218,14 +1226,20 @@
   const gMs = (v) => Date.parse(`${String(v).slice(0, 19)}Z`); // Garmin 的時間字串沒寫時區
   const readGarmin = (parts) => {
     const rows = (k) => parts.filter((p) => p[0] === k).flatMap((p) => [p[1]].flat()).filter((x) => x && typeof x === 'object');
-    const steps = new Map(), sleep = new Map(), shift = new Map(), acts = new Map(), open = new Set(), ok = (d) => d && d <= today();
+    const steps = new Map(), active = new Map(), sleep = new Map(), rhr = new Map(), hrv = new Map(), watch = new Map(), naps = new Map(), shift = new Map(), acts = new Map(), open = new Set(), ok = (d) => d && d <= today();
     let tiny = 0;
+    const more = (d, o) => watch.set(d, { ...watch.get(d), ...o });
     rows('day').forEach((x) => {
       const d = gDate(x.calendarDate), v = Math.round(x.totalSteps), z = gMs(x.wellnessStartTimeLocal) - gMs(x.wellnessStartTimeGmt);
       if (!ok(d)) return;
       if (Number.isFinite(z)) shift.set(d, z); // 那天手錶的時區，出國也不會算錯
-      if (!(v > 0 && v < 2e5)) return;
-      steps.set(d, { v, g: 1 });
+      const rest = Math.round(x.restingHeartRate), hard = [x.moderateIntensityMinutes, x.vigorousIntensityMinutes];
+      if (rest >= 25 && rest <= 150) rhr.set(d, { v: rest, g: 1 });
+      if (okNums(hard, 2, 0, 1440)) more(d, { im: hard });
+      const kcal = Math.round(x.activeKilocalories); // 整天的動態消耗，這個檔的單位就是 kcal
+      if (kcal > 0 && kcal < 2e4) active.set(d, { v: kcal, g: 1 });
+      if (v > 0 && v < 2e5) steps.set(d, { v, g: 1 });
+      if (!steps.has(d) && !active.has(d)) return;
       if (gMs(x.wellnessEndTimeLocal) - gMs(x.wellnessStartTimeLocal) < 23 * 3600e3) open.add(d); else open.delete(d);
     });
     const clock = (v, d) => { // 手錶上看到的時:分
@@ -1234,11 +1248,21 @@
       return new Date(ms + (shift.get(d) ?? -new Date(ms).getTimezoneOffset() * 60e3)).toISOString().slice(11, 16);
     };
     rows('sleep').forEach((x) => {
+      (Array.isArray(x.napList) ? x.napList : []).forEach((n) => { if (ok(gDate(n?.calendarDate)) && n.napTimeSec > 0) naps.set(`${gDate(n.calendarDate)}|${n.napStartTimestampGMT}`, n.napTimeSec / 60); });
       const d = gDate(x.calendarDate), v = Math.round(((x.deepSleepSeconds || 0) + (x.lightSleepSeconds || 0) + (x.remSleepSeconds || 0)) / 60);
       if (!ok(d) || !(v > 0 && v <= 1440)) return;
       const bed = clock(x.sleepStartTimestampGMT, d), wake = clock(x.sleepEndTimestampGMT, d), s = Math.round(x.sleepScores?.overallScore);
       sleep.set(d, { v, ...(bed && wake ? { bed, wake } : {}), ...(s >= 0 && s <= 100 ? { s } : {}), g: 1 });
+      more(d, { st: [x.deepSleepSeconds, x.remSleepSeconds, x.lightSleepSeconds, x.awakeSleepSeconds].map((n) => Math.round((n || 0) / 60)) });
     });
+    naps.forEach((min, k) => { const d = k.split('|')[0]; more(d, { nap: (watch.get(d)?.nap || 0) + Math.round(min) }); });
+    rows('health').forEach((x) => {
+      const d = gDate(x.calendarDate), m = (Array.isArray(x.metrics) ? x.metrics : []).find((y) => y?.type === 'HRV'), v = Math.round(m?.value);
+      if (!ok(d) || !(v > 0 && v <= 300)) return;
+      hrv.set(d, { v, g: 1 });
+      if (m.baselineLowerLimit > 0) more(d, { hv: [m.baselineLowerLimit, m.baselineUpperLimit].map(Math.round) });
+    });
+    const zs = rows('zone'), zone = zs.find((x) => x.sport === 'DEFAULT') || zs[0], hrz = zone ? [1, 2, 3, 4, 5].map((n) => zone[`zone${n}Floor`]) : null;
     rows('act').flatMap((x) => x.summarizedActivitiesExport || [x]).forEach((x) => {
       const id = String(x.activityId ?? ''), min = x.duration / 60e3;
       if (!/^\d{1,20}$/.test(id) || !Number.isFinite(x.startTimeLocal) || !(min > 0)) return;
@@ -1248,20 +1272,24 @@
       // 匯出檔的運動熱量是千焦（手錶寫 133 kcal，檔案裡是 557）。從基礎代謝看得出單位：人一分鐘約 1 到 2 kcal，不會超過 2.5
       const all = x.calories, base = x.bmrCalories || 0, unit = base / min > 2.5 ? 4.19 : 1, kcal = Math.round((all - base) / unit);
       const t = String(x.activityType || '').toLowerCase();
-      acts.set(id, { date: d, type: G_TYPES.find(([re]) => re.test(t))?.[1] || 'other', min: Math.min(600, Math.round(min)), ...(base > 0 && kcal >= 0 && kcal <= 5000 ? { kcal, src: 'watch' } : { kcal: null, src: 'none' }), g: id });
+      const type = G_TYPES.find(([re]) => re.test(t))?.[1] || 'other', zt = [0, 1, 2, 3, 4, 5, 6].map((n) => (x[`hrTimeInZone_${n}`] || 0) / 60e3);
+      const hr = type === 'yoga' ? null : cleanHr({ k: /hiit/.test(t) ? 'hiit' : type === 'lift' ? 'lift' : 'cardio', avg: Math.round(x.avgHr), max: Math.round(x.maxHr), z: [zt[0] + zt[1], zt[2], zt[3], zt[4], zt[5] + zt[6]].map(r1) });
+      acts.set(id, { date: d, type, min: Math.min(600, Math.round(min)), ...(base > 0 && kcal >= 0 && kcal <= 5000 ? { kcal, src: 'watch' } : { kcal: null, src: 'none' }), ...(hr && hr.z.some((v) => v) ? { hr } : {}), g: id });
     });
-    return { steps, sleep, acts: [...acts.values()].sort((a, b) => a.date.localeCompare(b.date)), open: [...open].sort(), tiny };
+    return { steps, active, sleep, rhr, hrv, watch: new Map([...watch].map(([d, o]) => [d, cleanWatch(o)])), hrz, acts: [...acts.values()].sort((a, b) => a.date.localeCompare(b.date)), open: [...open].sort(), tiny };
   };
   const garminSheet = () => openSheet(`<div>
       <h2 id="sheet-title">匯入 Garmin 資料</h2>
-      <p class="sheet__sub">一次補齊手錶的步數、睡眠和運動。</p>
+      <p class="sheet__sub">一次補齊手錶的步數、動態消耗、睡眠、心率和運動。</p>
       <ol class="gsteps"><li>用電腦或手機登入 Garmin 帳號，在「資料管理」申請匯出資料。</li><li>等 Garmin 寄信給你，從信裡下載壓縮檔，檔名最後是 .zip。</li><li>不用解壓縮，在下面直接選那個檔。</li></ol>
       <label class="btn btn--wide gpick">${icon('upload', 20)}選壓縮檔<input class="visually-hidden" type="file" multiple accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" data-import-garmin></label>
       <p class="list-note list-note--flush">檔案只在這個裝置裡讀，不會上傳。匯入前會先讓你看有哪些。你自己填過的數字不會被改掉。</p>
       <p class="form-help" aria-live="polite" data-help></p>
       ${garminCount() ? `<div class="sheet__actions"><button class="btn btn--text" type="button" data-garmin-clear>移除之前匯入的</button></div>` : ''}
     </div>`, true);
-  const garminCount = () => Object.values(state.metricVals).filter((o) => o.g).length + state.workouts.filter((w) => w.g).length;
+  const G_METRICS = [['steps', '步數'], ['active', '動態消耗'], ['sleep', '睡眠'], ['rhr', '靜止心率'], ['hrv', '心率變異 HRV']];
+  const garminCount = () => Object.values(state.metricVals).filter((o) => o.g).length + state.workouts.filter((w) => w.g).length + Object.keys(state.watch).length;
+  const HIIT_MAX = 120; // 間歇不會練超過兩小時，多半是忘了按結束
   const importGarmin = async (files) => {
     const help = sheet.querySelector('[data-help]'), say = (t) => { if (help?.isConnected) help.textContent = t; else snack(t, false); };
     if (files.every((f) => /\.fit$/i.test(f.name))) return say('這是單獨一個 .fit 檔，裡面只有一小段資料。請選 Garmin 寄給你的整包 .zip。');
@@ -1274,9 +1302,10 @@
       }
     } catch { return say('這個檔案打不開，可能沒有下載完整，或不是 .zip。沒有匯入任何東西。'); }
     const got = readGarmin(parts);
-    if (!got.steps.size && !got.sleep.size && !got.acts.length) return say('這個檔案裡找不到 Garmin 的步數、睡眠或運動。請選 Garmin 寄給你的整包 .zip。');
-    const plan = { put: {}, acts: [], maybe: [] }, sum = {};
-    [['steps', got.steps], ['sleep', got.sleep]].forEach(([id, m]) => {
+    if (G_METRICS.every(([id]) => !got[id].size) && !got.acts.length) return say('這個檔案裡找不到 Garmin 的步數、睡眠或運動。請選 Garmin 寄給你的整包 .zip。');
+    const plan = { put: {}, acts: [], maybe: [], watch: {}, hr: {}, hrz: okNums(got.hrz, 5, 30, 240) ? got.hrz : null }, sum = {};
+    G_METRICS.forEach(([id]) => {
+      const m = got[id];
       const c = sum[id] = { add: 0, upd: 0, mine: 0, all: m.size };
       m.forEach((o, d) => {
         const old = metricOn(d, id);
@@ -1285,22 +1314,32 @@
         else if (['v', 'bed', 'wake', 's'].some((k) => old[k] !== o[k])) { c.upd++; plan.put[`${d}|${id}`] = { ...o, ...(old.q != null ? { q: old.q } : {}) }; }
       });
     });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const more = { add: 0, upd: 0, all: got.watch.size };
+    got.watch.forEach((o, d) => {
+      const old = state.watch[d];
+      if (Object.keys(o).every((id) => same(old?.[id], o[id]))) return;
+      more[old ? 'upd' : 'add']++; plan.watch[d] = { ...old, ...o };
+    });
+    got.acts.forEach((a) => { const w = state.workouts.find((x) => x.g === a.g); if (w && a.hr && !same(w.hr, a.hr)) plan.hr[a.g] = a.hr; }); // 以前匯入的運動，補上心率
+    const fix = Object.keys(plan.hr).length;
     const have = new Set(state.workouts.map((w) => w.g).filter(Boolean)), gone = new Set(state.gskip);
     got.acts.forEach((a) => {
       if (have.has(a.g)) return;
       const mine = workoutsOn(a.date).filter((w) => !w.g);
       if (gone.has(a.g)) plan.maybe.push({ ...a, why: '之前刪掉過' });
       else if (mine.length) plan.maybe.push({ ...a, why: `App 裡有：${mine.map(workoutText).join('、')}` });
+      else if (a.hr?.k === 'hiit' && a.min > HIIT_MAX) plan.maybe.push({ ...a, why: `長達 ${dur(a.min)}，可能忘了按結束` });
       else plan.acts.push(a);
     });
     ui.gimp = plan;
     const day = (d) => (d.slice(0, 4) === today().slice(0, 4) ? '' : `${Number(d.slice(0, 4))} 年 `) + longDate(d).split('，')[0];
-    const dates = [...got.steps.keys(), ...got.sleep.keys(), ...got.acts.map((a) => a.date)].sort();
+    const dates = [...G_METRICS.flatMap(([id]) => [...got[id].keys()]), ...got.acts.map((a) => a.date)].sort();
     const line = (name, c) => (c.all ? `<p><span>${name}</span><strong>${[c.add ? `新增 ${c.add} 天` : '', c.upd ? `更新 ${c.upd} 天` : ''].filter(Boolean).join('，') || '沒有新的'}</strong></p>` : '');
-    const mine = sum.steps.mine + sum.sleep.mine, openDay = got.open.filter((d) => plan.put[`${d}|steps`]);
+    const mine = G_METRICS.filter(([id]) => sum[id].mine).map(([id, name]) => `${name} ${sum[id].mine} 天`), openDay = got.open.filter((d) => plan.put[`${d}|steps`] || plan.put[`${d}|active`]);
     const notes = [
-      mine ? `你自己填過的會保留：${[sum.steps.mine ? `步數 ${sum.steps.mine} 天` : '', sum.sleep.mine ? `睡眠 ${sum.sleep.mine} 天` : ''].filter(Boolean).join('、')}。` : '',
-      openDay.length ? `${openDay.slice(0, 3).map(day).join('、')}${openDay.length > 3 ? `等 ${openDay.length} 天` : ''}的步數還不到一整天，下次匯入會更新。` : '',
+      mine.length ? `你自己填過的會保留：${mine.join('、')}。` : '',
+      openDay.length ? `${openDay.slice(0, 3).map(day).join('、')}${openDay.length > 3 ? `等 ${openDay.length} 天` : ''}還沒過完一整天，下次匯入會更新。` : '',
       got.tiny ? `有 ${got.tiny} 次運動不到 2 分鐘，可能是按錯，沒有列入。` : '',
       plan.acts.length || plan.maybe.length ? '運動熱量只算活動消耗，不含基礎代謝。' : '',
     ].filter(Boolean);
@@ -1308,29 +1347,31 @@
     const recent = [...plan.acts].reverse();
     openSheet(`<form data-garmin-import>
       <h2 id="sheet-title">匯入 Garmin 資料</h2><p class="sheet__sub">${day(dates[0])} 到 ${day(dates.at(-1))}</p>
-      <div class="calc">${line('步數', sum.steps)}${line('睡眠', sum.sleep)}${got.acts.length ? `<p><span>運動</span><strong>${plan.acts.length ? `新增 ${plan.acts.length} 次` : '沒有新的'}</strong></p>` : ''}</div>
+      <div class="calc">${G_METRICS.map(([id, name]) => line(name, sum[id])).join('')}${line('睡眠階段、小睡、運動強度', more)}${got.acts.length ? `<p><span>運動</span><strong>${[plan.acts.length ? `新增 ${plan.acts.length} 次` : '', fix ? `${fix} 次補上心率` : ''].filter(Boolean).join('，') || '沒有新的'}</strong></p>` : ''}</div>
       ${notes.map((t) => `<p class="list-note list-note--flush">${t}</p>`).join('')}
-      ${plan.maybe.length ? `<h3 class="sheet__h3">要不要加這 ${plan.maybe.length} 次運動</h3><p class="list-note list-note--flush">可能和 App 裡的是同一次，所以先不加。要加的再勾。</p>
+      ${plan.maybe.length ? `<h3 class="sheet__h3">要不要加這 ${plan.maybe.length} 次運動</h3><p class="list-note list-note--flush">這幾次不確定要不要算，所以先不加。要加的再勾。</p>
       <div class="gmaybe">${plan.maybe.map((a, i) => `<label class="tcheck"><input type="checkbox" name="act" value="${i}"><span>${day(a.date)}，${act(a)}，${burn(a)}<small>${a.why}</small></span></label>`).join('')}</div>` : ''}
       ${recent.length ? `<h3 class="sheet__h3">新增的運動</h3><ul class="wlist wlist--fat">${recent.slice(0, 5).map((a) => `<li><span>${day(a.date)}<small>${act(a)}</small></span><b>${burn(a)}</b></li>`).join('')}${recent.length > 5 ? `<li><span>還有 ${recent.length - 5} 次</span></li>` : ''}</ul>` : ''}
       <div class="sheet__actions"><button class="btn btn--text" type="button" data-sheet-close>取消</button><button class="btn" type="submit" data-gimp-go></button></div>
     </form>`, true);
     syncGarmin();
   };
+  const gimpDays = () => Object.keys(ui.gimp.put).length + Object.keys(ui.gimp.watch).length;
   const syncGarmin = () => {
     const form = sheet.querySelector('form[data-garmin-import]'), b = form.querySelector('[data-gimp-go]');
-    const n = Object.keys(ui.gimp.put).length + ui.gimp.acts.length + form.querySelectorAll('[name="act"]:checked').length;
+    const n = gimpDays() + ui.gimp.acts.length + Object.keys(ui.gimp.hr).length + form.querySelectorAll('[name="act"]:checked').length;
     b.textContent = n ? '匯入' : '沒有要匯入的'; b.disabled = !n;
   };
-  const garminKeep = () => JSON.stringify({ metricVals: state.metricVals, workouts: state.workouts, metrics: state.metrics, gskip: state.gskip });
+  const garminKeep = () => JSON.stringify({ metricVals: state.metricVals, workouts: state.workouts, metrics: state.metrics, gskip: state.gskip, watch: state.watch, hrz: state.hrz });
   const applyGarmin = (form) => {
-    const before = garminKeep(), { put, acts, maybe } = ui.gimp, picked = [...form.querySelectorAll('[name="act"]:checked')].map((e) => maybe[e.value]).map(({ why: _, ...a }) => a);
-    const add = [...acts, ...picked], n = Object.keys(put).length;
-    if (!n && !add.length) return;
-    Object.assign(state.metricVals, put);
+    const before = garminKeep(), { put, acts, maybe, watch, hr, hrz } = ui.gimp, picked = [...form.querySelectorAll('[name="act"]:checked')].map((e) => maybe[e.value]).map(({ why: _, ...a }) => a);
+    const add = [...acts, ...picked], n = gimpDays(), fix = Object.keys(hr).length;
+    if (!n && !add.length && !fix) return;
+    Object.assign(state.metricVals, put); Object.assign(state.watch, watch); if (hrz) state.hrz = [...hrz];
+    state.workouts.forEach((w) => { if (w.g && hr[w.g]) w.hr = hr[w.g]; });
     state.workouts = [...add.map((a) => ({ id: 'w-' + uid(), ...a })), ...state.workouts]; // 放前面：「上次記的運動」仍是自己記的那筆
     state.gskip = state.gskip.filter((id) => !picked.some((a) => a.g === id));
-    ['steps', 'sleep'].forEach((id) => { // 沒打開的指標看不到，匯入就順便打開
+    G_METRICS.forEach(([id]) => { // 沒打開的指標看不到，匯入就順便打開
       const m = metricDef(id);
       if (!m || m.on || !Object.keys(put).some((k) => k.endsWith(`|${id}`))) return;
       m.on = true;
@@ -1338,14 +1379,14 @@
     });
     if (!save()) { Object.assign(state, JSON.parse(before)); return snack('瀏覽器空間不夠，沒有匯入', false); }
     ui.gimp = null; closeSheet(); render();
-    snack(`已匯入 ${[n ? `${n} 筆步數和睡眠` : '', add.length ? `${add.length} 次運動` : ''].filter(Boolean).join('、')}`); ui.undoGarmin = before;
+    snack(`已匯入 ${[n ? `${n} 筆每日數值` : '', add.length ? `${add.length} 次運動` : '', fix ? `${fix} 次運動的心率` : ''].filter(Boolean).join('、')}`); ui.undoGarmin = before;
   };
   const clearGarmin = async () => {
     const n = garminCount();
-    if (!await ask('移除之前匯入的 Garmin 資料', `會刪掉 ${n} 筆從 Garmin 匯入的步數、睡眠和運動。你自己填的會留著。`, '移除')) return;
+    if (!await ask('移除之前匯入的 Garmin 資料', `會刪掉 ${n} 筆從 Garmin 匯入的步數、動態消耗、睡眠、心率和運動。你自己填的會留著。`, '移除')) return;
     const before = garminKeep();
     Object.keys(state.metricVals).forEach((k) => { if (state.metricVals[k].g) delete state.metricVals[k]; });
-    state.workouts = state.workouts.filter((w) => !w.g); state.gskip = [];
+    state.workouts = state.workouts.filter((w) => !w.g); state.gskip = []; state.watch = {}; state.hrz = null;
     save(); closeSheet(); render(); snack(`已移除 ${n} 筆 Garmin 資料`); ui.undoGarmin = before;
   };
   const updateBmi = () => {
@@ -2125,7 +2166,7 @@
       ${groups.map((g, i) => `<polyline class="wchart__line gline--${i}" points="${g.pts.map((p) => `${x(p).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}"/>${g.pts.map((p) => `<circle class="wchart__dot gdot--${i}" cx="${x(p).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4"/>`).join('')}`).join('')}
       ${[all[0], ...(z.date === all[0].date ? [] : [z])].map((p) => `<text class="wchart__lab" x="${x(p)}" y="${SH - 6}" text-anchor="middle">${shortDate(p.date)}</text>`).join('')}</svg>`;
   };
-  const statCol = (x, w, top, base, cls = 'stat__bar') => { const r = Math.min(4, Math.max(0, base - top) / 2); return `<path class="${cls}" d="M${x} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${base}z"/>`; };
+  const statCol = (x, w, top, base, cls = 'stat__bar') => { const r = Math.min(4, w / 2, Math.max(0, base - top) / 2); return `<path class="${cls}" d="M${x} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${base}z"/>`; };
   const statBars = (pts, name, unit) => {
     const ticks = ticksOf(0, Math.max(...pts.map((p) => p.v)), 4), hi = ticks.at(-1), w = (SW - SL) / pts.length, z = pts.at(-1), y = (v) => ST + (1 - v / hi) * (SH - ST - SB);
     const best = pts.reduce((a, p) => (p.v > a.v ? p : a)), at = (p) => pts.indexOf(p);
@@ -2344,9 +2385,9 @@
     snack(p === 'no' ? `「${m.name}」不算進肌群狀態` : `「${m.name}」算在${p}`, false);
   };
 
-  /* 趨勢（#trends/飲食、訓練、體重、習慣）：全部由已經記下的資料算出來。今天還沒過完，不算進平均 */
-  const TR_TABS = { food: '飲食', train: '訓練', weight: '體重', habit: '習慣' };
-  const tr = { off: { food: 0, train: 0, weight: 0, habit: 0 }, food: 7, kg: 28, hab: 28, kind: 'eat', span: 4, pick: null, cat: null };
+  /* 趨勢（#trends/飲食、訓練、體重、手錶、習慣）：全部由已經記下的資料算出來。今天還沒過完，不算進平均 */
+  const TR_TABS = { food: '飲食', train: '訓練', weight: '體重', watch: '手錶', habit: '習慣' };
+  const tr = { off: { food: 0, train: 0, weight: 0, watch: 0, habit: 0 }, food: 7, kg: 28, watch: 28, hab: 28, night: null, hrk: 'hiit', hrw: null, kind: 'eat', span: 4, pick: null, cat: null };
   const agoIso = (k) => { const d = parse(today()); d.setDate(d.getDate() - k); return iso(d); };
   const mdOf = (s) => { const d = parse(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
   const wdOf = (s) => (s === today() ? '今' : '日一二三四五六'[parse(s).getDay()]);
@@ -2362,7 +2403,7 @@
     const tab = trTab();
     topbar(`<a class="icon-btn" href="#diary" aria-label="返回日記">${icon('back')}</a><h1>趨勢</h1>`);
     document.title = `FitPlanner 趨勢：${TR_TABS[tab]}`;
-    return `<fieldset class="seg seg--page" aria-label="看哪一種">${Object.entries(TR_TABS).map(([id, t]) => `<label><input type="radio" name="trtab" value="${id}" ${id === tab ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>${{ food: trFood, train: trTrain, weight: trWeight, habit: trHabit }[tab]()}`;
+    return `<fieldset class="seg seg--page" aria-label="看哪一種">${Object.entries(TR_TABS).map(([id, t]) => `<label><input type="radio" name="trtab" value="${id}" ${id === tab ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>${{ food: trFood, train: trTrain, weight: trWeight, watch: trWatch, habit: trHabit }[tab]()}`;
   };
 
   /* 飲食：1 週看每一天，4 週看每一週的平均 */
@@ -2559,6 +2600,150 @@
       + `<p class="list-note tnote">用每 7 天的平均算，不會預估哪一天到。目標體重是你或營養師填的，可以在「個人」的「身高與目標」修改。</p>`;
   };
 
+  /* 手錶：4 週看每一天，12 週和全部看每週平均（星期一開始）。資料是每日指標加上 Garmin 匯入的細項（state.watch、運動的 hr）。
+     今天的步數和消耗還沒過完，畫出來但不算進平均 */
+  const dayAdd = (s, k) => { const d = parse(s); d.setDate(d.getDate() + k); return iso(d); };
+  const monOf = (s) => dayAdd(s, -((parse(s).getDay() + 6) % 7));
+  const dayWd = (s) => (s === today() ? '今天' : `${mdOf(s)}（${'日一二三四五六'[parse(s).getDay()]}）`);
+  const wVal = (d, id) => (metricDef(id)?.on ? metricOn(d, id) : null);
+  const WK = { steps: '步數', active: '動態消耗', sleep: '睡眠', rhr: '靜止心率', hrv: 'HRV' };
+  const WZ = ['熱身', '輕鬆', '有點喘', '很喘', '接近極限'], HR_KIND = { hiit: 'HIIT', cardio: '有氧', lift: '重訓' }, HARD_GOAL = 150;
+  // 睡眠階段要和那晚的時數對得上：自己改過或刪掉那晚，就不畫手錶的階段
+  const stOf = (d) => { const o = wVal(d, 'sleep'), st = state.watch[d]?.st; return o && st && Math.abs(st[0] + st[1] + st[2] - o.v) <= 2 ? st : null; };
+  const share = (a) => { const t = a.reduce((x, y) => x + y, 0) || 1, raw = a.map((v) => (v / t) * 100), out = raw.map(Math.floor); // 四捨五入後加起來剛好 100
+    raw.map((v, i) => [v - out[i], i]).sort((x, y) => y[0] - x[0]).slice(0, 100 - out.reduce((x, y) => x + y, 0)).forEach(([, i]) => out[i]++); return out; };
+  const bigDur = (v) => { const m = Math.round(v), h = Math.floor(m / 60); return `${h ? `${h}<small> 小時 </small>` : ''}${m % 60 || !h ? `${m % 60}<small> 分</small>` : ''}`; };
+  const sleepLo = () => { const m = metricDef('sleep'); return (m?.dir === 'range' ? m.lo : m?.dir === 'up' ? m.goal : null) ?? 420; };
+  // 每格一個標籤的座標：labels 是下面的日期，超過 7 格只標 4 個
+  const wPlot = (labels, H, ticks, f = String) => {
+    const n = labels.length, w = (SW - SL) / n, lo = ticks[0], hi = ticks.at(-1), x = (i) => r1(SL + w * (i + 0.5)), y = (v) => r1(14 + ((hi - v) / (hi - lo)) * (H - 14 - SB));
+    const at = n <= 7 ? labels.map((_, i) => i) : [...new Set([0, Math.round((n - 1) / 3), Math.round(((n - 1) * 2) / 3), n - 1])];
+    const ax = at.map((i) => { const end = n > 7 && i === n - 1; return `<text class="wchart__lab" x="${end ? SW : x(i)}" y="${H - 6}" text-anchor="${end ? 'end' : 'middle'}">${labels[i]}</text>`; }).join('');
+    return { x, y, w, bw: r1(Math.min(16, w * 0.68)), svg: (tips, label, body, attr = '') => `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" ${tipAttr(tips, H - SB)} role="img" aria-label="${esc(label.replace(/<[^>]*>/g, ''))}" ${attr}>${statGrid(ticks, y, f)}${body}${ax}</svg>` };
+  };
+  const wStack = (p, i, parts) => { let b = 0; return parts.map(([v, c]) => { if (v <= 0) return ''; const y0 = p.y(b), y1 = p.y(b + v); b += v; return `<rect class="${c}" x="${r1(p.x(i) - p.bw / 2)}" y="${y1}" width="${p.bw}" height="${r1(Math.max(1, y0 - y1 - 1.5))}" rx="1.5"/>`; }).join(''); };
+  const wCol = (p, i, v, cls) => (v > 0 ? statCol(r1(p.x(i) - p.bw / 2), p.bw, p.y(v), p.y(0), cls) : '');
+  const wGoal = (p, v) => (v ? `<line class="tgoal" x1="${SL}" x2="${SW}" y1="${p.y(v)}" y2="${p.y(v)}"/>` : '');
+  const hourTicks = (max) => { const n = Math.max(2, Math.ceil(max / 120)) * 120, s = n > 600 ? 180 : 120; return Array.from({ length: Math.ceil(n / s) + 1 }, (_, i) => i * s); };
+  const wHint = (t) => `<p class="stat__hint">${t}</p>`;
+  // S.groups 是圖上的每一格：一天或一週。把每天的值收進格子，沒資料的格子是 null
+  const wSlots = (S, f) => S.groups.map((l) => { const all = l.map(f).filter(Boolean); return all.length ? { d: l[0], all, name: S.week ? `${mdOf(l[0])} 起那週` : dayWd(l[0]) } : null; });
+  const avgOf = (o, k = 'v') => meanOf(o.all.map((x) => x[k]));
+  const wTips = (slots, f) => slots.map((o, i) => o && f(o, i)).filter(Boolean);
+
+  const wNight = () => {
+    const nights = [...new Set(Object.keys(state.metricVals).filter((k) => k.endsWith('|sleep')).map((k) => k.split('|')[0]))].filter((d) => wVal(d, 'sleep')).sort();
+    if (!nights.length) return '';
+    const d = nights.includes(tr.night) ? tr.night : nights.at(-1), i = nights.indexOf(d), last = i === nights.length - 1, o = wVal(d, 'sleep'), st = stOf(d), nap = state.watch[d]?.nap, lo = sleepLo();
+    const go = (k, to, t, ic) => `<button class="icon-btn" type="button" data-tr-night="${to || ''}" data-night-go="${k}" aria-label="${t}" ${to ? '' : 'disabled'}>${icon(ic, 22)}</button>`, pc = st && share(st);
+    return `<section class="stat wnight"><div class="wnight__head"><h2 aria-live="polite">${last ? (d === today() ? '昨晚' : `最近一晚，${dayWd(d)}起床`) : `${dayWd(d)}起床`}</h2><span>${go('prev', nights[i - 1], '前一晚', 'left')}${go('next', nights[i + 1], '後一晚', 'right')}</span></div>
+      <p class="stat__big">${bigDur(o.v)}</p><p class="stat__sub">${[o.bed && o.wake ? `${o.bed}～${o.wake}` : '', o.s != null ? `睡眠分數 ${o.s}` : ''].filter(Boolean).join('，')}${o.bed || o.s != null ? '。' : ''}${o.v < lo ? `比 ${dur(lo)}少 ${dur(lo - o.v)}` : `有睡滿 ${dur(lo)}`}</p>
+      ${st ? `<div class="wbar" aria-hidden="true">${st.map((v, k) => (v ? `<i class="w${k + 1}" style="--f: ${v}"></i>` : '')).join('')}</div>
+      <ul class="wrows">${st.map((v, k) => `<li><i class="w${k + 1}"></i><span>${['深睡', 'REM（做夢期）', '淺睡', '醒著'][k]}</span><b>${dur(v)}</b><small>${pc[k]}%</small></li>`).join('')}</ul>` : ''}
+      ${nap ? `<p class="wnap"><span>白天小睡</span><b>${dur(nap)}</b></p>${wHint('小睡分開列，不算進晚上的時數')}` : ''}</section>`;
+  };
+  const wSleep = (S) => {
+    const R0 = 1080, rel = (t) => (toMin(t) - R0 + 1440) % 1440, at = (v) => { const m = Math.round(v + R0) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }; // 從晚上 6 點算起，跨過午夜也能平均
+    const slots = wSlots(S, (d) => { const o = wVal(d, 'sleep'); if (!o) return null; if (!o.bed || !o.wake) return { v: o.v }; const b = rel(o.bed), e = rel(o.wake); return { v: o.v, s: o.s, b, e: e < b ? e + 1440 : e }; });
+    const all = slots.flatMap((o) => o?.all || []), lo = sleepLo();
+    if (!all.length) return '';
+    const timed = all.filter((o) => o.b != null), mine = (o) => o.all.filter((x) => x.b != null), bad = all.filter((o) => o.v < lo).length, cls = (o) => (avgOf(o) < lo ? 'tbar-part' : 'stat__bar'), pre = S.week ? '平均 ' : '';
+    const big = `平均 ${bigDur(meanOf(all.map((o) => o.v)))}`, sub = `${timed.length ? `通常 ${at(meanOf(timed.map((o) => o.b)))} 睡、${at(meanOf(timed.map((o) => o.e)))} 起。` : ''}${all.length} 晚裡有 ${bad} 晚睡不到 ${dur(lo)}`;
+    let chart;
+    if (timed.length) {
+      const ends = slots.filter((o) => o && mine(o).length).map((o) => [meanOf(mine(o).map((x) => x.b)), meanOf(mine(o).map((x) => x.e))]), a = Math.floor(Math.min(...ends.map((x) => x[0])) / 120) * 120, z = Math.ceil(Math.max(...ends.map((x) => x[1])) / 120) * 120, step = z - a > 900 ? 240 : 120;
+      const ticks = Array.from({ length: Math.ceil((z - a) / step) + 1 }, (_, i) => -a - i * step).reverse(), p = wPlot(S.labels, 236, ticks, (v) => `${at(-v).slice(0, 2)} 時`), y = (v) => p.y(-v); // 軸往下是越晚
+      chart = p.svg(wTips(slots, (o, i) => { const m = mine(o), s = m.filter((x) => x.s != null); return [p.x(i), m.length ? y(meanOf(m.map((x) => x.b))) : 236 - SB, o.name, `${pre}${dur(avgOf(o))}`, ...(m.length ? [`${at(meanOf(m.map((x) => x.b)))}～${at(meanOf(m.map((x) => x.e)))}${s.length ? `，分數 ${Math.round(meanOf(s.map((x) => x.s)))}` : ''}`] : [])]; }), `睡眠時間，${big}，${sub}`,
+        slots.map((o, i) => { if (!o || !mine(o).length) return ''; const b = y(meanOf(mine(o).map((x) => x.b))), e = y(meanOf(mine(o).map((x) => x.e))); return `<rect class="${cls(o)}" x="${r1(p.x(i) - p.bw / 2)}" y="${b}" width="${p.bw}" height="${r1(Math.max(2, e - b))}" rx="${Math.min(4, p.bw / 2)}"/>`; }).join(''));
+    } else {
+      const p = wPlot(S.labels, 206, hourTicks(Math.max(...slots.map((o) => (o ? avgOf(o) : 0)))), (v) => v / 60);
+      chart = `<p class="stat__cap">每晚睡幾小時</p>${p.svg(wTips(slots, (o, i) => [p.x(i), p.y(avgOf(o)), o.name, `${pre}${dur(avgOf(o))}`]), `睡眠時間，${big}，${sub}`, slots.map((o, i) => (o ? wCol(p, i, avgOf(o), cls(o)) : '')).join(''))}`;
+    }
+    return statCard('睡眠時間', big, sub, `${chart}${trKey([['k-bar', `睡滿 ${dur(lo)}`], ['k-part', `不到 ${dur(lo)}`]])}${wHint(`${S.week ? '每根是一週的平均。' : timed.length ? '上緣是睡著，下緣是起床。' : ''}手指在圖上滑動，可以看${S.week ? '每週' : '每天'}的數字`)}`);
+  };
+  const wStages = (S) => {
+    const slots = wSlots(S, (d) => { const st = stOf(d); return st && { st, nap: state.watch[d].nap || 0 }; }), all = slots.flatMap((o) => o?.all || []);
+    if (!all.length) return '';
+    const mean = (l, k) => meanOf(l.map((o) => o.st[k])), tot = [0, 1, 2].map((k) => mean(all, k)), pc = share(tot), hasNap = all.some((o) => o.nap), v = slots.map((o) => o && { st: [0, 1, 2].map((k) => mean(o.all, k)), nap: meanOf(o.all.map((x) => x.nap)) });
+    const sum3 = (o) => o.st[0] + o.st[1] + o.st[2], p = wPlot(S.labels, 226, hourTicks(Math.max(...v.map((o) => (o ? sum3(o) + o.nap : 0)))), (t) => t / 60), pre = S.week ? '平均' : '', big = `深睡平均 ${bigDur(tot[0])}`, sub = `佔 ${pc[0]}%。REM 佔 ${pc[1]}%，淺睡佔 ${pc[2]}%`;
+    return statCard('睡眠階段', big, sub, `<p class="stat__cap">${S.week ? '每晚平均睡幾小時' : '每晚睡幾小時'}</p>${p.svg(wTips(slots, (o, i) => [p.x(i), p.y(sum3(v[i])), o.name, `${pre}深睡 ${dur(v[i].st[0])}`, `REM ${dur(v[i].st[1])}，淺睡 ${dur(v[i].st[2])}`, ...(v[i].nap >= 1 ? [`小睡 ${dur(v[i].nap)}`] : [])]), `睡眠階段，${big}，${sub}`, v.map((o, i) => (o ? wStack(p, i, [[o.st[0], 'wz w1'], [o.st[1], 'wz w2'], [o.st[2], 'wz w3'], [o.nap >= 1 ? o.nap : 0, 'wz-nap']]) : '')).join(''))}${trKey([['wk w1', '深睡'], ['wk w2', 'REM（做夢期）'], ['wk w3', '淺睡'], ...(hasNap ? [['k-miss', '白天小睡']] : [])])}${wHint('階段是手錶推估的，看長期變化就好，不用追求某個數字')}`);
+  };
+  const wWeekday = (S) => {
+    const of = (id) => S.ds.filter((d) => id === 'sleep' || d !== today()).map((d) => [(parse(d).getDay() + 6) % 7, wVal(d, id)?.v]).filter((x) => x[1] != null), sl = of('sleep'), st = of('steps');
+    const by = (l) => Array.from({ length: 7 }, (_, k) => { const a = l.filter((x) => x[0] === k).map((x) => x[1]); return a.length ? meanOf(a) : null; }), A = by(sl), B = by(st), full = (a) => a.every((v) => v != null), N = '一二三四五六日';
+    if (!full(A) && !full(B)) return ''; // 星期一到日都要有資料才比
+    const plot = (a, f, name) => { const H = 150, w = (SW - 8) / 7, hi = Math.max(...a) || 1, y = (v) => r1(24 + (1 - v / hi) * (H - 24 - SB)); return `<svg class="stat__svg" viewBox="0 0 ${SW} ${H}" role="img" aria-label="${name}：${a.map((v, i) => `星期${N[i]} ${f(v)}`).join('，')}"><line class="wchart__grid" x1="0" x2="${SW}" y1="${y(0)}" y2="${y(0)}"/>${a.map((v, i) => { const c = r1(4 + w * (i + 0.5)); return `${statCol(c - 13, 26, y(v), y(0), i > 4 ? 'stat__bar' : 'tbar-part')}<text class="wchart__lab" x="${c}" y="${y(v) - 7}" text-anchor="middle">${f(v)}</text><text class="wchart__lab" x="${c}" y="${H - 6}" text-anchor="middle">${N[i]}</text>`; }).join('')}</svg>`; };
+    const part = (l, we) => meanOf(l.filter((x) => x[0] > 4 === we).map((x) => x[1])), use = full(A) ? sl : st, we = part(use, true), wd = part(use, false), t = full(A) ? dur : (v) => `${bigNum(v)} 步`, df = Math.round(full(A) ? Math.abs(Math.round(we) - Math.round(wd)) : Math.abs(we - wd));
+    const top = B.indexOf(Math.max(...B)), low = B.indexOf(Math.min(...B));
+    return statCard('星期幾的差別', df ? `週末${we > wd ? '多' : '少'}${full(A) ? `睡 ${bigDur(df)}` : `走 ${bigNum(df)}<small> 步</small>`}` : '平日和週末一樣', `平日平均 ${t(wd)}，週末 ${t(we)}`,
+      `${full(A) ? `<p class="stat__cap">平均睡眠（小時，算在起床那天）</p>${plot(A, (v) => (v / 60).toFixed(1), '平均睡眠小時')}` : ''}${full(B) ? `<p class="stat__cap">平均步數，星期${N[top]}最多、星期${N[low]}最少</p>${plot(B, bigNum, '平均步數')}` : ''}${trKey([['k-part', '平日'], ['k-bar', '週末']])}`);
+  };
+  // 一定以整週來看：4 週時是這段時間碰到的每一週
+  const wHard = (S) => {
+    const now = monOf(today()), starts = [...new Set(S.ds.map(monOf))], A = starts.map((m) => { const l = Array.from({ length: 7 }, (_, i) => state.watch[dayAdd(m, i)]?.im).filter(Boolean); if (!l.length) return null; const mod = l.reduce((a, x) => a + x[0], 0), vig = l.reduce((a, x) => a + x[1], 0); return { m, mod, vig, t: mod + vig * 2 }; });
+    const has = A.filter(Boolean), cur = has.find((o) => o.m === now), full = has.filter((o) => o.m !== now), ok = full.filter((o) => o.t >= HARD_GOAL).length;
+    if (!has.length) return '';
+    const p = wPlot(starts.map(mdOf), 206, ticksOf(0, Math.max(HARD_GOAL, ...has.map((o) => o.t)), 4)), big = cur ? `這週 ${cur.t}<small> / ${HARD_GOAL} 分鐘</small>` : `平均 ${Math.round(meanOf(full.map((o) => o.t)))}<small> 分鐘</small>`, sub = full.length ? `${cur ? '前 ' : ''}${full.length} 週裡有 ${ok} 週達到目標` : '這週過完，才會算有沒有達標';
+    return statCard('每週運動強度', big, sub, `${p.svg(A.map((o, i) => o && [p.x(i), p.y(o.t), `${mdOf(o.m)} 起那週`, `${o.t} 分鐘`, `中等 ${o.mod}，激烈 ${o.vig}×2`]).filter(Boolean), `每週運動強度，${big}，${sub}`, A.map((o, i) => (o ? wCol(p, i, o.t, o.t >= HARD_GOAL ? 'stat__bar' : 'tbar-part') : '')).join('') + wGoal(p, HARD_GOAL))}${trKey([['k-bar', '達標'], ['k-part', '沒達標'], ['k-goal', `目標 ${HARD_GOAL} 分鐘`]])}${wHint('激烈運動 1 分鐘算 2 分鐘。手錶看心率自動算，不用自己記')}`);
+  };
+  const wSteps = (S) => {
+    const m = metricDef('steps'), goal = m?.dir === 'up' ? m.goal : null, slots = wSlots(S, (d) => { const o = wVal(d, 'steps'); return o && { d, v: o.v }; }), done = slots.flatMap((o) => o?.all || []).filter((o) => o.d !== today());
+    if (!done.length) return '';
+    // 有過完的日子就用過完的算，只剩今天才用今天
+    const val = (o) => { const a = o.all.filter((x) => x.d !== today()); return meanOf((a.length ? a : o.all).map((x) => x.v)); }, have = slots.filter((o) => o && o.all.some((x) => x.d !== today())), best = have.reduce((a, o) => (val(o) > val(a) ? o : a)), pre = S.week ? '平均 ' : '';
+    const p = wPlot(S.labels, 196, ticksOf(0, Math.max(goal || 0, ...slots.map((o) => (o ? val(o) : 0))), 4), bigNum), big = `平均 ${bigNum(meanOf(done.map((o) => o.v)))}<small> 步</small>`, hit = (a) => a.filter((o) => o.v >= goal).length, sub = `${goal ? `${done.length} 天裡有 ${hit(done)} 天走到 ${bigNum(goal)} 步。` : ''}${best.name}最多，${pre}${bigNum(val(best))} 步`;
+    return statCard(S.week ? '每週步數' : '每天步數', big, sub, `${p.svg(wTips(slots, (o, i) => [p.x(i), p.y(val(o)), o.name, `${pre}${bigNum(val(o))} 步`, ...(goal && S.week ? [`${hit(o.all)} 天走到目標`] : o.d === today() ? ['還沒過完，不算進平均'] : [])]), `步數，${big}，${sub}`, slots.map((o, i) => (o ? wCol(p, i, val(o), !goal || val(o) >= goal ? 'stat__bar' : 'tbar-part') : '')).join('') + wGoal(p, goal))}${goal ? trKey([['k-bar', '達標'], ['k-part', '沒達標'], ['k-goal', `目標 ${bigNum(goal)} 步`]]) : ''}`);
+  };
+  const wActive = (S) => {
+    const slots = wSlots(S, (d) => { const o = wVal(d, 'active'); return o && (d !== today() || !S.week) ? { d, v: o.v, m: Math.min(o.v, burnedOn(d)) } : null; }), done = slots.flatMap((o) => o?.all || []).filter((o) => o.d !== today());
+    if (!done.length) return '';
+    const tot = (k) => done.reduce((a, o) => a + o[k], 0), n = done.filter((o) => o.m).length, p = wPlot(S.labels, 206, ticksOf(0, Math.max(...slots.map((o) => (o ? avgOf(o) : 0))), 4), bigNum), pre = S.week ? '平均 ' : '';
+    const big = `平均 ${bigNum(meanOf(done.map((o) => o.v)))}<small> kcal</small>`, sub = n ? `運動 ${n} 天，佔全部的 ${Math.round((tot('m') / tot('v')) * 100)}%，其他是走路和日常活動` : '這段時間沒有記運動，都是走路和日常活動';
+    return statCard(S.week ? '每週動態消耗' : '動態消耗', big, sub, `${p.svg(wTips(slots, (o, i) => { const v = avgOf(o), m = avgOf(o, 'm'); return [p.x(i), p.y(v), o.name, `${pre}${bigNum(v)} kcal`, m ? `運動 ${bigNum(m)}，日常 ${bigNum(v - m)}` : '沒有運動', ...(o.d === today() && !S.week ? ['還沒過完，不算進平均'] : [])]; }), `動態消耗，${big}，${sub}`, slots.map((o, i) => { if (!o) return ''; const v = avgOf(o), m = avgOf(o, 'm'); return wStack(p, i, [[m, 'stat__bar'], [v - m, 'tbar-part']]); }).join(''))}${trKey([['k-bar', '運動'], ['k-part', '走路和日常活動']])}${wHint('不含基礎代謝。只是記錄，不會加回能吃的份數')}`);
+  };
+  const wLine = (S, id, title, unit, step, band, sub, extra = '') => {
+    const slots = wSlots(S, (d) => { const o = wVal(d, id), h = band && state.watch[d]?.hv; return o && { v: o.v, ...(h ? { lo: h[0], hi: h[1] } : {}) }; }), all = slots.flatMap((o) => o?.all || []);
+    if (!all.length) return '';
+    const run = (d) => meanOf(Array.from({ length: 7 }, (_, i) => wVal(dayAdd(d, -i), id)?.v).filter((v) => v != null)), v = slots.map((o) => { if (!o) return null; const h = o.all.filter((x) => x.hi); return { raw: avgOf(o), line: S.week ? avgOf(o) : run(o.d), ...(h.length ? { lo: meanOf(h.map((x) => x.lo)), hi: meanOf(h.map((x) => x.hi)) } : {}) }; });
+    const nums = v.filter(Boolean).flatMap((o) => [o.raw, o.line, ...(o.hi ? [o.lo, o.hi] : [])]), a = Math.floor((Math.min(...nums) - 1) / step) * step, n = Math.ceil((Math.max(...nums) + 1 - a) / step), gap = n > 5 ? Math.ceil(n / 5) * step : step, p = wPlot(S.labels, 186, Array.from({ length: Math.ceil((n * step) / gap) + 1 }, (_, i) => a + i * gap));
+    const pts = v.map((o, i) => o && [p.x(i), p.y(o.line)]).filter(Boolean), b = v.map((o, i) => (o?.hi ? [p.x(i), p.y(o.hi), p.y(o.lo)] : null)).filter(Boolean), big = `平均 ${Math.round(meanOf(all.map((o) => o.v)))}<small> ${unit}</small>`;
+    return statCard(title, big, sub, `${p.svg(wTips(slots, (o, i) => [p.x(i), p.y(v[i].raw), o.name, `${S.week ? '平均 ' : ''}${Math.round(v[i].raw)} ${unit}`, ...(v[i].hi ? [`平常 ${Math.round(v[i].lo)}～${Math.round(v[i].hi)}`] : S.week ? [] : [`7 天平均 ${Math.round(v[i].line)}`])]), `${title}，${big}，${sub}`,
+      `${b.length > 1 ? `<path class="wband" d="M${b.map((q) => `${q[0]} ${q[1]}`).join('L')}L${[...b].reverse().map((q) => `${q[0]} ${q[2]}`).join('L')}Z"/>` : ''}${S.week ? '' : v.map((o, i) => (o ? `<circle class="tdot" cx="${p.x(i)}" cy="${p.y(o.raw)}" r="4"/>` : '')).join('')}<path class="tline" d="M${pts.map((q) => q.join(' ')).join('L')}"/>${S.week || pts.length === 1 ? pts.map((q) => `<circle class="wchart__dot" cx="${q[0]}" cy="${q[1]}" r="${pts.length > 30 ? 2.5 : 4.5}"/>`).join('') : ''}`)}${trKey([...(S.week ? [['k-line', '每週平均']] : [['k-dot', '每天'], ['k-line', '7 天平均']]), ...(b.length > 1 ? [['k-band', '你平常的範圍']] : [])])}${extra}`);
+  };
+  const wRest = (S) => {
+    const r = S.ds.map((d) => wVal(d, 'rhr')?.v).filter((v) => v != null), a = r.slice(-7), b = r.slice(0, -7), df = b.length >= 7 ? Math.round(meanOf(a) - meanOf(b)) : 0;
+    const h = S.ds.map((d) => [wVal(d, 'hrv')?.v, state.watch[d]?.hv]).filter((x) => x[0] != null && x[1]), low = h.filter(([v, hv]) => v < hv[0]).length;
+    return wLine(S, 'rhr', '靜止心率', '次/分', 2, false, b.length >= 7 ? `${tr.off.watch ? '最後' : '最近'} 7 天平均 ${Math.round(meanOf(a))}，${df ? `比之前${df > 0 ? '高' : '低'} ${Math.abs(df)}` : '和之前差不多'}` : '記錄兩週以上，才比得出變化')
+      + wLine(S, 'hrv', '心率變異 HRV', 'ms', 5, true, h.length ? `${h.length} 晚裡有 ${low} 晚低於你平常的範圍` : '手錶還在算你平常的範圍', wHint('看每週平均就好，不用因為一天高低就改訓練'));
+  };
+  const zoneSum = (w) => w.hr.z.reduce((a, v) => a + v, 0);
+  const wHeart = (S) => {
+    const inside = new Set(S.ds), all = state.workouts.filter((w) => w.hr && inside.has(w.date)), kinds = Object.keys(HR_KIND).filter((k) => all.some((w) => w.hr.k === k && zoneSum(w) <= HIIT_MAX));
+    if (!kinds.length) return '';
+    const kind = kinds.includes(tr.hrk) ? tr.hrk : kinds[0], own = all.filter((w) => w.hr.k === kind), l = own.filter((w) => zoneSum(w) <= HIIT_MAX).sort((a, b) => a.date.localeCompare(b.date)), cut = own.length - l.length, name = HR_KIND[kind];
+    const pick = l.find((w) => w.id === tr.hrw) || l.at(-1), at = l.indexOf(pick), p = wPlot(l.map((w) => mdOf(w.date)), 206, ticksOf(0, Math.max(...l.map(zoneSum)), 4), (v) => `${v} 分`), any = l.filter((w) => w.hr.z[3] + w.hr.z[4] >= 1).length;
+    const long = (t) => { const s = Math.round(t * 60); return s >= 60 ? `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ''}` : s ? `${s} 秒` : '0 分'; }, Z = state.hrz, most = Math.max(...pick.hr.z) || 1, range = (k) => (!Z ? '' : k === 4 ? `${Z[4]} 以上` : k ? `${Z[k]}～${Z[k + 1] - 1}` : `${Z[1] - 1} 以下`);
+    const big = `平均 ${Math.round(meanOf(l.map((w) => w.hr.avg)))}<small> 次/分</small>`, sub = `這段時間 ${l.length} 次${name}，有 ${any} 次到「很喘」1 分鐘以上`.replace('次HIIT', '次 HIIT');
+    return `<section class="stat"><h2>運動心率</h2>${kinds.length > 1 ? `<div class="chips tpickers whr__pick">${kinds.map((k) => `<button class="chip" type="button" data-tr-set="hrk|${k}" aria-pressed="${k === kind}">${HR_KIND[k]}</button>`).join('')}</div>` : ''}<p class="stat__big">${big}</p><p class="stat__sub">${sub}</p>
+      ${p.svg(l.map((w, i) => [p.x(i), p.y(zoneSum(w)), dayWd(w.date), `平均 ${w.hr.avg} 次/分`, ...(w.hr.max ? [`最高 ${w.hr.max}`] : [])]), `運動心率，${big}，${sub}。按 Enter 看那一次的詳細心率`, `<rect class="wsel" x="${r1(p.x(at) - Math.min(p.w, 24) / 2)}" y="6" width="${r1(Math.min(p.w, 24))}" height="${206 - SB - 6}" rx="4"/>${l.map((w, i) => { const z = w.hr.z; return wStack(p, i, [[z[3] + z[4], 'wz w1'], [z[2], 'wz w2'], [z[0] + z[1], 'wz w3']]); }).join('')}`, `data-hr-pick="${l.map((w) => w.id).join(' ')}"`)}
+      ${trKey([['wk w1', '很喘以上'], ['wk w2', '有點喘'], ['wk w3', '輕鬆']])}${wHint(`點一根長條，下面會換成那一次${cut ? `。有 ${cut} 次的心率紀錄超過 2 小時，可能忘了按結束，沒有算進來` : ''}`)}
+      <div class="whr"><h3 aria-live="polite">${dayWd(pick.date)}，${name} ${pick.min} 分鐘</h3><div class="whr__two"><p class="stat__big">${pick.hr.avg}<small> 平均</small></p>${pick.hr.max ? `<p class="stat__big">${pick.hr.max}<small> 最高</small></p>` : ''}</div>
+        <ul class="wzones">${[4, 3, 2, 1, 0].map((k) => `<li><span>${WZ[k]} <small>${range(k)}</small></span><b>${long(pick.hr.z[k])}</b><em aria-hidden="true"><i style="--f: ${r1(pick.hr.z[k] / most * 100) / 100}"></i></em></li>`).join('')}</ul>
+        ${wHint(`${Z ? '分段用你手錶裡的設定。' : ''}${pick.hr.max ? '' : '這次的最高心率可能是手錶誤判，沒有列出來。'}`)}</div></section>`;
+  };
+  const trWatch = () => {
+    const now = today(), ids = Object.keys(WK).filter((id) => metricDef(id)?.on), days = [...new Set([...Object.keys(state.metricVals).filter((k) => ids.includes(k.split('|')[1])).map((k) => k.split('|')[0]), ...Object.keys(state.watch), ...state.workouts.filter((w) => w.hr).map((w) => w.date)])].filter((d) => d <= now).sort();
+    if (!days.length) return trEmpty('還沒有手錶資料', '匯入 Garmin 的資料，這裡就會畫出睡眠、步數和心率。也可以在「每日指標」自己填。', '<button class="btn" type="button" data-garmin>匯入 Garmin 資料</button>');
+    const n = tr.watch, off = tr.off.watch; let groups = [];
+    if (n === 28) groups = Array.from({ length: 28 }, (_, i) => [dayAdd(now, -(off * 28 + 27 - i))]);
+    else { const last = dayAdd(monOf(now), -84 * off); for (let m = n ? dayAdd(last, -77) : monOf(days[0]); m <= last; m = dayAdd(m, 7)) groups.push(Array.from({ length: 7 }, (_, i) => dayAdd(m, i)).filter((d) => d <= now)); }
+    const S = { groups, ds: groups.flat(), week: n !== 28, labels: groups.map((l) => (l[0] === now ? '今天' : mdOf(l[0]))) }, from = !n && days[0] > S.ds[0] ? days[0] : S.ds[0];
+    const cards = [wSleep, wStages, wWeekday, wHard, wSteps, wActive, wRest, wHeart].map((f) => f(S)).join('');
+    const mine = Object.entries(state.metricVals).filter(([, o]) => o.g).map(([k]) => k.split('|')[0]).sort(), old = mine.length && !Object.keys(state.watch).length;
+    const more = `<div class="wmore"><p>${old ? '再匯入一次 Garmin 資料，會多出睡眠階段、運動強度和心率。' : mine.length ? `Garmin 資料匯入到 ${mdOf(mine.at(-1))}。` : '有 Garmin 手錶的話，可以一次匯入。'}</p><button class="btn btn--tonal" type="button" data-garmin>${old ? '再匯入一次' : mine.length ? '匯入新的資料' : '匯入 Garmin 資料'}</button></div>`;
+    return trRange(`${mdOf(from)}～${mdOf(S.ds.at(-1))}`, n && days[0] < S.ds[0], trSwitch('watch', [[28, '4 週'], [12, '12 週'], [0, '全部']])) + (old ? more : '') + wNight() + (cards || statCard('這段時間', '沒有手錶資料', '按上面的箭頭，看別段時間。')) + (old ? '' : more);
+  };
+
   /* 習慣：最近 4 週（星期一開始）或一整個月，哪幾天有記。運動包含練完的課表和手動記的運動 */
   const TR_KINDS = { eat: ['飲食', () => state.logs], kg: ['體重', () => state.weights], move: ['運動', () => [...state.sessions, ...state.workouts]] };
   const trHabit = () => {
@@ -2581,7 +2766,8 @@
     const again = (sel) => { render(); ($(`${sel}:not(:disabled)`) || $('[name="trtab"]:checked'))?.focus({ preventScroll: true }); };
     const diary = (date) => { ui.diaryDate = date; ui.calMonth = date.slice(0, 7); location.hash = '#diary'; };
     if (d.trOff) { tr.off[trTab()] = Math.max(0, tr.off[trTab()] + Number(d.trOff)); tr.pick = tr.cat = null; again(`[data-tr-off="${d.trOff}"]`); }
-    if (d.trSet) { const [key, v] = d.trSet.split('|'); tr[key] = key === 'kind' ? v : Number(v); if (key === 'food' || key === 'kg' || key === 'hab') tr.off[trTab()] = 0; again(`[data-tr-set="${d.trSet}"]`); }
+    if (d.trSet) { const [key, v] = d.trSet.split('|'); tr[key] = key === 'kind' || key === 'hrk' ? v : Number(v); if (key === 'hrk') tr.hrw = null; if (['food', 'kg', 'watch', 'hab'].includes(key)) tr.off[trTab()] = 0; again(`[data-tr-set="${d.trSet}"]`); }
+    if (d.trNight) { tr.night = d.trNight; again(`[data-night-go="${d.nightGo}"]`); }
     if (d.trPick) { tr.pick = d.trPick; again(`[data-tr-pick="${d.trPick}"]`); }
     if (d.trWeek) { tr.off.food = tr.off.food * 4 + 3 - Number(d.trWeek); tr.food = 7; tr.pick = null; again('[data-tr-set="food|7"]'); }
     if (d.trCat) { const open = $(`[data-tr-cat="${d.trCat}"]`)?.getAttribute('aria-expanded') === 'true'; tr.cat = open ? '' : d.trCat; again(`[data-tr-cat="${d.trCat}"]`); }
@@ -3146,7 +3332,7 @@
       <ul class="list">
         ${setTile('download', '匯出備份', '全部資料存成一個 JSON 檔，含照片', '', 'data-export-json')}
         ${setTile('table', '匯出紀錄表', '每一筆紀錄存成 CSV，可以用 Excel 開，給營養師看', '', 'data-export-csv')}
-        ${setTile('watch', '匯入 Garmin 資料', '手錶的步數、睡眠和運動，一次補齊', '', 'data-garmin')}
+        ${setTile('watch', '匯入 Garmin 資料', '手錶的步數、動態消耗、睡眠、心率和運動', '', 'data-garmin')}
         <li><label class="tile"><span class="tile__lead">${icon('scale', 22)}</span><span class="tile__txt"><span class="tile__title">匯入體重 CSV</span><span class="tile__sub">體重計 App 匯出的檔案，體脂率也會一起讀</span></span><span></span>
           <input class="visually-hidden" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel" data-import-weights></label></li>
         <li><label class="tile"><span class="tile__lead">${icon('upload', 22)}</span><span class="tile__txt"><span class="tile__title">從備份還原</span><span class="tile__sub">選之前匯出的 JSON 檔，會取代目前的資料</span></span><span></span>
@@ -4582,6 +4768,7 @@
   /* ---------- chart tips：滑過或點圖表，顯示那一點的日期和數字 ---------- */
   const TIP = 'svg[data-tip]';
   let tipOn = null; // { svg, pts, i }
+  const pickHr = (svg) => { const id = svg.dataset.hrPick?.split(' ')[tipOn?.i]; if (id) { tr.hrw = id; render(); return true; } return false; }; // 運動心率：選那一次
   const hideTip = () => { tipOn?.svg.querySelector('.ctip')?.remove(); tipOn = null; };
   const showTip = (svg, i, say = false) => {
     if (tipOn?.svg !== svg || !svg.querySelector('.ctip')) { hideTip(); tipOn = { svg, pts: JSON.parse(svg.dataset.tip), i: -1 }; }
@@ -4620,10 +4807,12 @@
     else if (e.pointerType === 'mouse' && tipOn && document.activeElement !== tipOn.svg) hideTip();
   });
   document.addEventListener('pointercancel', hideTip); // 變成捲頁了
+  document.addEventListener('click', (e) => { const svg = e.target.closest?.('[data-hr-pick]'); if (svg && tipOn?.svg === svg) pickHr(svg); });
   document.addEventListener('focusin', (e) => { if (e.target.matches?.(TIP) && tipOn?.svg !== e.target) showTip(e.target, JSON.parse(e.target.dataset.tip).length - 1, true); });
   document.addEventListener('focusout', (e) => { if (e.target.matches?.(TIP)) hideTip(); });
   document.addEventListener('keydown', (e) => {
     if (!e.target.matches?.(TIP)) return;
+    if (e.key === 'Enter' && pickHr(e.target)) { const svg = $('[data-hr-pick]'); svg?.focus({ preventScroll: true }); return; }
     const n = JSON.parse(e.target.dataset.tip).length, i = tipOn?.svg === e.target ? tipOn.i : n - 1;
     const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[e.key];
     if (to == null) return;
